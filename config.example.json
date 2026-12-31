@@ -1,0 +1,29 @@
+{
+  "control": {
+    "strategy": "temp2",
+    "dryRun": true,
+    "tempOnC": 68,
+    "tempOffC": 64,
+    "stHighOnC": 72,
+    "stLowOnC": 66,
+    "favoriteLevel": 4,
+    "lowLevel": 1,
+    "sampleIntervalSec": 1,
+    "statusCacheSec": 3,
+    "minApplyIntervalSec": 30,
+    "gameCooldownSec": 10,
+    "fanStaleSec": 20
+  },
+  "lifecycle": {
+    "powerOffAtShutdown": true,
+    "retryIntervalSec": 30
+  },
+  "logging": {
+    "minLevel": "info",
+    "keepDays": 14
+  },
+  "games": {
+    "rules": [],
+    "noFocusWhileGameRunning": true
+  }
+}

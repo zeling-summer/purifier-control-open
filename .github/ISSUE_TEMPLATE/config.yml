@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security report / 安全报告
+    url: https://github.com/zeling-summer/purifier-control-open/security/advisories/new
+    about: Report vulnerabilities privately without posting credentials or device details. / 私下报告安全问题，不要公开凭据或设备信息。

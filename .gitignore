@@ -1,0 +1,20 @@
+# 本地用户数据（绝不进入仓库）
+config.json
+config.json.*
+credentials.dat
+credentials.dat.*
+logs/
+回退备份/
+
+# 构建产物与临时文件
+*.exe
+*.tmp
+*.pdb
+
+# 本地规格、工单和验证记录
+.scratch/
+
+# 系统与编辑器文件
+Thumbs.db
+.DS_Store
+dist/

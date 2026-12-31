@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>净控开源版图标预览</title>
+  <defs>
+    <clipPath id="tile">
+      <rect width="512" height="512" rx="123.08" ry="123.08" />
+    </clipPath>
+  </defs>
+  <!-- 源图为 1024×1024；裁剪 (200,200,624,624) 后等比映射到 512×512。 -->
+  <image href="purifier-control-open-icon-source.jpg" x="-164.10" y="-164.10" width="840.21" height="840.21"
+         preserveAspectRatio="xMidYMid meet" clip-path="url(#tile)" />
+</svg>
