@@ -1,13 +1,13 @@
 ﻿# =====================================================================
-#  净控开源版构建：csc 直编译为单文件 exe（零第三方运行时依赖）
+#  净控构建：csc 直编译为单文件 exe（零第三方运行时依赖）
 #  用法：powershell -ExecutionPolicy Bypass -File build.ps1
 #  先编译到临时文件，成功后再替换，避免失败时损坏已有可用 exe
 # =====================================================================
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $srcDir = Join-Path $root 'src'
-$out = Join-Path $root '净控开源版.exe'
-$tmp = Join-Path $root '净控开源版.tmp.exe'
+$out = Join-Path $root '净控.exe'
+$tmp = Join-Path $root '净控.tmp.exe'
 
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path -LiteralPath $csc)) { $csc = 'C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe' }

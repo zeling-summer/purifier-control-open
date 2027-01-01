@@ -7,12 +7,13 @@ using System.Drawing.Text;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Forms;
 
 namespace MiPurifierNext.Ui
 {
     public enum UiTone { Neutral = 0, Success = 1, Warning = 2, Danger = 3 }
-    public enum UiButtonKind { Primary = 0, Secondary = 1, Ghost = 2, Danger = 3 }
+    public enum UiButtonKind { Primary = 0, Secondary = 1, Ghost = 2, Danger = 3, DangerOutline = 4 }
 
     public enum UiPurifierMode { Unknown = 0, Auto = 1, Sleep = 2, Favorite = 3, Other = 4 }
 
@@ -21,7 +22,6 @@ namespace MiPurifierNext.Ui
         public string StrategyText = "两态温控";
         public string HighThresholdText = "68°C";
         public string LowThresholdText = "64°C";
-        public string FanLinkText = "--";
         public double AreaBase = 10.7;
         public double AreaStep = 1.26;
     }
@@ -37,13 +37,14 @@ namespace MiPurifierNext.Ui
         public string BoostText = "强风助推 30 分钟";
         public bool PauseActive;
         public bool BoostActive;
+        public int PauseMinutes;
+        public int BoostMinutes;
         public double RingFraction = 0.32;
 
         public string ControlText = "正在连接";
         public string ControlDetailText = "";
         public string StrategyText = "--";
         public string GameLockText = "未触发";
-        public string FanLinkText = "--";
         public string SlowValueText = "--";
         public string CpuTempText = "--";
         public string GpuTempText = "--";
@@ -107,7 +108,6 @@ namespace MiPurifierNext.Ui
                 string.Equals(ControlDetailText, o.ControlDetailText, StringComparison.Ordinal) &&
                 string.Equals(StrategyText, o.StrategyText, StringComparison.Ordinal) &&
                 string.Equals(GameLockText, o.GameLockText, StringComparison.Ordinal) &&
-                string.Equals(FanLinkText, o.FanLinkText, StringComparison.Ordinal) &&
                 string.Equals(SlowValueText, o.SlowValueText, StringComparison.Ordinal) &&
                 string.Equals(CpuTempText, o.CpuTempText, StringComparison.Ordinal) &&
                 string.Equals(GpuTempText, o.GpuTempText, StringComparison.Ordinal) &&
@@ -145,12 +145,6 @@ namespace MiPurifierNext.Ui
                 string.Equals(SyncText, o.SyncText, StringComparison.Ordinal);
         }
 
-        public bool SameAs(UiMainView o)
-        {
-            return o != null && GameActive == o.GameActive &&
-                string.Equals(GameNameText, o.GameNameText, StringComparison.Ordinal) &&
-                OverviewSameAs(o) && RunSameAs(o) && DeviceSameAs(o);
-        }
     }
 
     public sealed class UiTrayPresentation
@@ -192,11 +186,10 @@ namespace MiPurifierNext.Ui
             return value.HasValue ? value.Value.ToString("0.0", CultureInfo.InvariantCulture) + suffix : "--";
         }
 
-        private static string SyncAgeText(DateTime last, DateTime now)
+        private static string SyncAgeText(double ageSeconds)
         {
-            if (last == DateTime.MinValue) return "未同步";
-            double sec = (now - last).TotalSeconds;
-            if (sec < 0) sec = 0;
+            if (ageSeconds < 0) return "未同步";
+            double sec = ageSeconds;
             if (sec < 60) return "刚刚";
             int min = (int)(sec / 60.0);
             if (min < 60) return min + " 分钟前";
@@ -264,12 +257,13 @@ namespace MiPurifierNext.Ui
             v.ModeText = ModeForSnapshot(s);
             v.TempText = s.SlowTemp.HasValue
                 ? s.SlowTemp.Value.ToString("0.0", CultureInfo.InvariantCulture) : "--";
-            v.SyncText = SyncAgeText(s.LastStatusTime, now);
+            v.SyncText = SyncAgeText(s.StatusAgeSeconds);
             v.ControlText = "自动温控中";
             v.ControlDetailText = s.DryRun ? "只读影子模式" : "正在自动调节";
             if (s.IsPaused)
             {
                 int m = RemainMinutes(now, s.HoldUntil);
+                v.PauseMinutes = m;
                 v.StatusText = "已暂停 · 剩 " + m + " 分";
                 v.StatusTone = UiTone.Warning;
                 v.PauseText = "恢复控制 · 剩 " + m + " 分";
@@ -280,6 +274,7 @@ namespace MiPurifierNext.Ui
             else if (s.IsBoosting)
             {
                 int m = RemainMinutes(now, s.BoostUntil);
+                v.BoostMinutes = m;
                 v.StatusText = "强风助推中 · 剩 " + m + " 分";
                 v.StatusTone = UiTone.Warning;
                 v.ControlText = "强风助推中";
@@ -320,7 +315,7 @@ namespace MiPurifierNext.Ui
             }
             if (s.IsBoosting)
             {
-                int m = RemainMinutes(now, s.BoostUntil);
+                int m = v.BoostMinutes > 0 ? v.BoostMinutes : RemainMinutes(now, s.BoostUntil);
                 v.BoostText = "取消助推 · 剩 " + m + " 分";
                 v.BoostActive = true;
             }
@@ -333,7 +328,6 @@ namespace MiPurifierNext.Ui
             v.StrategyText = data.StrategyText ?? "--";
             v.HighThresholdText = data.HighThresholdText ?? "--";
             v.LowThresholdText = data.LowThresholdText ?? "--";
-            v.FanLinkText = data.FanLinkText ?? "--";
             v.GameLockText = (s.GameActive && !string.IsNullOrEmpty(s.GameName)) ? ("已命中 · " + s.GameName) : "未触发";
             v.GameActive = s.GameActive && !string.IsNullOrEmpty(s.GameName);
             v.GameNameText = s.GameName ?? "";
@@ -447,8 +441,8 @@ namespace MiPurifierNext.Ui
             bool degraded = false;
             if (!s.Online) { p.Tooltip = "设备离线 · --"; degraded = true; }
             else if (s.ManualPending) { p.Tooltip = "切换中 · --"; degraded = true; }
-            else if (s.LastStatus == null || s.LastStatusTime == DateTime.MinValue ||
-                (DateTime.Now - s.LastStatusTime).TotalSeconds > StatusFreshSeconds) { p.Tooltip = "等待状态"; degraded = true; }
+            else if (s.LastStatus == null || s.StatusAgeSeconds < 0 ||
+                s.StatusAgeSeconds > StatusFreshSeconds) { p.Tooltip = "等待状态"; degraded = true; }
             if (degraded)
             {
                 // 掉线/切换中/等待：不换成应用图标，仍显示温度图标，只把整枚图标灰掉。
@@ -553,45 +547,45 @@ namespace MiPurifierNext.Ui
 
     public static class UiTheme
     {
-        public static Color Shell = Color.FromArgb(0xEA, 0xF2, 0xF8);
-        public static Color Canvas = Color.FromArgb(0xEE, 0xF4, 0xF9);
-        public static Color Surface = Color.FromArgb(0xFA, 0xFD, 0xFF);
-        public static Color SurfaceMuted = Color.FromArgb(0xE8, 0xF2, 0xFA);
-        public static Color Rail = Color.FromArgb(0xED, 0xF5, 0xFA);
-        public static Color PanelLeft = Color.FromArgb(0xF3, 0xF9, 0xFD);
-        public static Color PanelRight = Color.FromArgb(0xED, 0xF5, 0xFB);
-        public static Color PanelList = Color.FromArgb(0xF7, 0xFB, 0xFE);
-        public static Color GlassButton = Color.FromArgb(0xF8, 0xFC, 0xFE);
-        public static Color GlassActive = Color.FromArgb(0xE5, 0xF3, 0xFE);
-        public static Color NavHover = Color.FromArgb(0xE5, 0xF0, 0xFA);
-        public static Color Hover = Color.FromArgb(0xE9, 0xF3, 0xFB);
-        public static Color Pressed = Color.FromArgb(0xD9, 0xEA, 0xF7);
-        public static Color Text = Color.FromArgb(0x24, 0x34, 0x46);
-        public static Color Text2 = Color.FromArgb(0x33, 0x4A, 0x5F);
-        public static Color Muted = Color.FromArgb(0x52, 0x6A, 0x80);
-        public static Color Subtle = Color.FromArgb(0x60, 0x78, 0x8E);
-        public static Color DisabledText = Color.FromArgb(0x50, 0x66, 0x7B);
-        public static Color Line = Color.FromArgb(0xD3, 0xE1, 0xED);
-        public static Color LineSoft = Color.FromArgb(0xE3, 0xEE, 0xF6);
-        public static Color LineStrong = Color.FromArgb(0xB9, 0xCE, 0xE0);
-        public static Color Primary = Color.FromArgb(0x25, 0x6B, 0x9D);
-        public static Color PrimaryHover = Color.FromArgb(0x1D, 0x5D, 0x8B);
-        public static Color PrimaryPressed = Color.FromArgb(0x18, 0x4E, 0x75);
-        public static Color Accent = Color.FromArgb(0x5E, 0x9F, 0xD2);
-        public static Color AccentText = Color.FromArgb(0x1F, 0x4F, 0x75);
-        public static Color AccentSoft = Color.FromArgb(0xE2, 0xF1, 0xFD);
-        public static Color Sky = Color.FromArgb(0x75, 0xAF, 0xDF);
-        public static Color Mint = Color.FromArgb(0x58, 0xBF, 0xA8);
-        public static Color Online = Color.FromArgb(0x1C, 0x6C, 0x58);
-        public static Color OnlineDot = Color.FromArgb(0x48, 0xB9, 0x9A);
-        public static Color Warning = Color.FromArgb(0x85, 0x55, 0x12);
-        public static Color WarningDot = Color.FromArgb(0xD4, 0x9A, 0x3A);
-        public static Color WarningSoft = Color.FromArgb(0xFA, 0xF1, 0xE2);
-        public static Color Danger = Color.FromArgb(0xA7, 0x3F, 0x43);
-        public static Color DangerHover = Color.FromArgb(0x8D, 0x30, 0x34);
-        public static Color DangerSoft = Color.FromArgb(0xFB, 0xEC, 0xEC);
-        public static Color Focus = Color.FromArgb(0x1F, 0x6F, 0xA8);
-        public static Color Track = Color.FromArgb(0xD9, 0xE7, 0xF2);
+        public static Color Shell = Color.FromArgb(0xFB, 0xFD, 0xFF);
+        public static Color Canvas = Color.FromArgb(0xFB, 0xFD, 0xFF);
+        public static Color Surface = Color.FromArgb(0xFB, 0xFD, 0xFF);
+        public static Color SurfaceMuted = Color.FromArgb(0xF2, 0xF6, 0xF8);
+        public static Color Rail = Color.FromArgb(0xF2, 0xF6, 0xF8);
+        public static Color PanelLeft = Color.FromArgb(0xFB, 0xFD, 0xFF);
+        public static Color PanelRight = Color.FromArgb(0xFB, 0xFD, 0xFF);
+        public static Color PanelList = Color.FromArgb(0xFB, 0xFD, 0xFF);
+        public static Color GlassButton = Color.FromArgb(0xFF, 0xFF, 0xFF);
+        public static Color GlassActive = Color.FromArgb(0xE1, 0xF1, 0xF2);
+        public static Color NavHover = Color.FromArgb(0xE1, 0xF1, 0xF2);
+        public static Color Hover = Color.FromArgb(0xE1, 0xF1, 0xF2);
+        public static Color Pressed = Color.FromArgb(0xE1, 0xF1, 0xF2);
+        public static Color Text = Color.FromArgb(0x15, 0x22, 0x2B);
+        public static Color Text2 = Color.FromArgb(0x15, 0x22, 0x2B);
+        public static Color Muted = Color.FromArgb(0x5C, 0x6F, 0x7A);
+        public static Color Subtle = Color.FromArgb(0x5C, 0x6F, 0x7A);
+        public static Color DisabledText = Color.FromArgb(0x5C, 0x6F, 0x7A);
+        public static Color Line = Color.FromArgb(0xE2, 0xE5, 0xE8);
+        public static Color LineSoft = Color.FromArgb(0xE2, 0xE5, 0xE8);
+        public static Color LineStrong = Color.FromArgb(0xCF, 0xD3, 0xD7);
+        public static Color Primary = Color.FromArgb(0x0F, 0x76, 0x6E);
+        public static Color PrimaryHover = Color.FromArgb(0x0C, 0x66, 0x5F);
+        public static Color PrimaryPressed = Color.FromArgb(0x0A, 0x57, 0x51);
+        public static Color Accent = Color.FromArgb(0x0D, 0x94, 0x88);
+        public static Color AccentText = Color.FromArgb(0x0F, 0x76, 0x6E);
+        public static Color AccentSoft = Color.FromArgb(0xE1, 0xF1, 0xF2);
+        public static Color Sky = Color.FromArgb(0x0D, 0x94, 0x88);
+        public static Color Mint = Color.FromArgb(0x0D, 0x94, 0x88);
+        public static Color Online = Color.FromArgb(0x0F, 0x76, 0x6E);
+        public static Color OnlineDot = Color.FromArgb(0x0D, 0x94, 0x88);
+        public static Color Warning = Color.FromArgb(0xA8, 0x51, 0x07);
+        public static Color WarningDot = Color.FromArgb(0xD9, 0x77, 0x06);
+        public static Color WarningSoft = Color.FromArgb(0xFA, 0xF0, 0xDD);
+        public static Color Danger = Color.FromArgb(0xB8, 0x42, 0x3A);
+        public static Color DangerHover = Color.FromArgb(0x9E, 0x33, 0x2C);
+        public static Color DangerSoft = Color.FromArgb(0xF4, 0xE8, 0xE9);
+        public static Color Focus = Color.FromArgb(0x0D, 0x94, 0x88);
+        public static Color Track = Color.FromArgb(0xDF, 0xE9, 0xEC);
 
         public static void ApplyCompactPalette(UiCompactPalette palette)
         {
@@ -600,39 +594,45 @@ namespace MiPurifierNext.Ui
             Color fg = palette.Text;
             Color muted = palette.Muted;
             Color line = palette.Line;
-            Shell = bg; Canvas = bg; Surface = bg; SurfaceMuted = bg; Rail = bg;
-            PanelLeft = bg; PanelRight = bg; PanelList = bg; GlassButton = bg; GlassActive = bg;
-            NavHover = bg; Hover = bg; Pressed = bg;
+            Shell = bg; Canvas = bg; Surface = bg; SurfaceMuted = palette.BackgroundSub; Rail = palette.BackgroundSub;
+            PanelLeft = bg; PanelRight = bg; PanelList = bg; GlassButton = palette.Card; GlassActive = palette.AccentSoft;
+            NavHover = palette.AccentSoft; Hover = palette.AccentSoft; Pressed = palette.AccentSoft;
             Text = fg; Text2 = fg; Muted = muted; Subtle = muted; DisabledText = muted;
-            Line = line; LineSoft = line; LineStrong = line;
-            Primary = fg; PrimaryHover = fg; PrimaryPressed = fg;
-            Accent = muted; AccentText = fg; AccentSoft = bg;
-            Sky = muted; Mint = palette.StatusDot; Online = palette.StatusDot; OnlineDot = palette.StatusDot;
-            Warning = muted; WarningDot = muted; WarningSoft = bg;
-            Danger = palette.Error; DangerHover = palette.Error; DangerSoft = bg;
-            Focus = fg; Track = line;
+            Line = line; LineSoft = line; LineStrong = palette.LineStrong;
+            Primary = palette.AccentFill; PrimaryHover = palette.AccentFillHover; PrimaryPressed = palette.AccentFillPressed;
+            Accent = palette.Accent; AccentText = palette.AccentText; AccentSoft = palette.AccentSoft;
+            Sky = palette.Accent; Mint = palette.Accent; Online = palette.AccentText; OnlineDot = palette.Accent;
+            Warning = palette.Warning; WarningDot = palette.Warning; WarningSoft = palette.WarningSoft;
+            Danger = palette.Error; DangerHover = palette.Error; DangerSoft = palette.ErrorSoft;
+            Focus = palette.Accent; Track = palette.Track;
         }
         private static readonly Dictionary<int, Font> FontCache = new Dictionary<int, Font>();
         private static readonly Dictionary<int, Font> NumCache = new Dictionary<int, Font>();
         private static readonly Dictionary<int, Font> LightNumCache = new Dictionary<int, Font>();
         private static readonly object FontLock = new object();
+        private static readonly HashSet<string> InstalledFamilies = LoadInstalledFamilies();
         private static readonly string UiFamily = PickFamily("Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", "Arial");
         private static readonly string NumFamily = PickFamily("Bahnschrift", "Segoe UI Variable Display", "Segoe UI", "Arial");
         private static readonly string LightNumFamily = PickFamily("Bahnschrift Light", "Segoe UI Light", "Bahnschrift", "Segoe UI", "Arial");
 
-        private static string PickFamily(params string[] names)
+        private static HashSet<string> LoadInstalledFamilies()
         {
+            HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             try
             {
                 using (InstalledFontCollection fonts = new InstalledFontCollection())
                 {
-                    for (int n = 0; n < names.Length; n++)
-                        for (int i = 0; i < fonts.Families.Length; i++)
-                            if (string.Equals(fonts.Families[i].Name, names[n], StringComparison.OrdinalIgnoreCase))
-                                return names[n];
+                    for (int i = 0; i < fonts.Families.Length; i++) names.Add(fonts.Families[i].Name);
                 }
             }
             catch { }
+            return names;
+        }
+
+        private static string PickFamily(params string[] names)
+        {
+            for (int n = 0; n < names.Length; n++)
+                if (InstalledFamilies.Contains(names[n])) return names[n];
             return SystemFonts.MessageBoxFont.FontFamily.Name;
         }
 
@@ -674,14 +674,6 @@ namespace MiPurifierNext.Ui
         public static Font NumLight(float pixel, FontStyle style)
         {
             return GetCachedFont(LightNumCache, LightNumFamily, pixel, style);
-        }
-
-        public static Color ToneColor(UiTone tone)
-        {
-            if (tone == UiTone.Success) return Online;
-            if (tone == UiTone.Warning) return Warning;
-            if (tone == UiTone.Danger) return Danger;
-            return Muted;
         }
 
         public static Icon LoadAppIcon()
@@ -736,22 +728,64 @@ namespace MiPurifierNext.Ui
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         private static extern void SHChangeNotify(uint eventId, uint flags, string item1, IntPtr item2);
 
-        public static void RefreshShellIcons()
-        {
-            try { SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero); } catch { }
-        }
-
         public static void RefreshShellItem(string path)
         {
             if (string.IsNullOrEmpty(path)) return;
             try
             {
                 SHChangeNotify(0x00002000u, 0x0005u, path, IntPtr.Zero);
-                SHChangeNotify(0x08000000u, 0u, path, IntPtr.Zero);
+                SHChangeNotify(0x08000000, 0u, IntPtr.Zero, IntPtr.Zero);
             }
             catch { }
         }
 
+        public static bool OpenExternalUrl(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return false;
+            try
+            {
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                return true;
+            }
+            catch { return false; }
+        }
+
+        [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+        private class ShellLink { }
+
+        [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IShellLinkW
+        {
+            void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cchMaxPath, IntPtr pfd, int fFlags);
+            void GetIDList(out IntPtr ppidl);
+            void SetIDList(IntPtr pidl);
+            void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszName, int cchMaxName);
+            void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+            void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszDir, int cchMaxPath);
+            void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
+            void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszArgs, int cchMaxPath);
+            void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
+            void GetHotkey(out short pwHotkey);
+            void SetHotkey(short wHotkey);
+            void GetShowCmd(out int piShowCmd);
+            void SetShowCmd(int iShowCmd);
+            void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszIconPath, int cchIconPath, out int piIcon);
+            void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
+            void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, int dwReserved);
+            void Resolve(IntPtr hwnd, int fFlags);
+            void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
+        }
+
+        [ComImport, Guid("0000010B-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IPersistFile
+        {
+            void GetClassID(out Guid pClassID);
+            [PreserveSig] int IsDirty();
+            void Load([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, uint dwMode);
+            void Save([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, [MarshalAs(UnmanagedType.Bool)] bool fRemember);
+            void SaveCompleted([MarshalAs(UnmanagedType.LPWStr)] string pszFileName);
+            void GetCurFile([MarshalAs(UnmanagedType.LPWStr)] out string ppszFileName);
+        }
         [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IPropertyStore
         {
@@ -806,6 +840,92 @@ namespace MiPurifierNext.Ui
             catch { return false; }
             finally { if (store != null) { try { Marshal.ReleaseComObject(store); } catch { } } }
         }
+
+        public static string ReadShortcutAppUserModelId(string shortcutPath)
+        {
+            IPropertyStore store = null;
+            try
+            {
+                Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+                SHGetPropertyStoreFromParsingName(shortcutPath, IntPtr.Zero, 2u, ref iid, out store);
+                PROPERTYKEY key = new PROPERTYKEY { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5u };
+                PROPVARIANT pv;
+                store.GetValue(ref key, out pv);
+                try
+                {
+                    if (pv.vt == 31 && pv.ptr != IntPtr.Zero) return Marshal.PtrToStringUni(pv.ptr) ?? "";
+                    return "";
+                }
+                finally { PropVariantClear(ref pv); }
+            }
+            catch { return null; }
+            finally { if (store != null) { try { Marshal.ReleaseComObject(store); } catch { } } }
+        }
+
+        public static void CreateShortcut(
+            string shortcutPath,
+            string targetPath,
+            string arguments,
+            string workingDirectory,
+            string description,
+            string iconPath,
+            int iconIndex,
+            string appId)
+        {
+            if (string.IsNullOrWhiteSpace(shortcutPath)) throw new ArgumentException("快捷方式路径不能为空。");
+            if (string.IsNullOrWhiteSpace(targetPath)) throw new ArgumentException("快捷方式目标不能为空。");
+            string fullShortcut = Path.GetFullPath(shortcutPath);
+            string parent = Path.GetDirectoryName(fullShortcut);
+            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+            string tempPath = fullShortcut + "." + Guid.NewGuid().ToString("N") + ".tmp.lnk";
+            string backupPath = fullShortcut + "." + Guid.NewGuid().ToString("N") + ".bak";
+            bool hadOriginal = File.Exists(fullShortcut);
+            bool installed = false;
+            bool succeeded = false;
+            IShellLinkW link = null;
+            IPersistFile persist = null;
+            try
+            {
+                try
+                {
+                    link = (IShellLinkW)new ShellLink();
+                    persist = (IPersistFile)link;
+                    link.SetPath(targetPath);
+                    link.SetArguments(arguments ?? "");
+                    link.SetWorkingDirectory(workingDirectory ?? "");
+                    link.SetDescription(description ?? "");
+                    if (!string.IsNullOrEmpty(iconPath)) link.SetIconLocation(iconPath, iconIndex);
+                    persist.Save(tempPath, true);
+                }
+                finally
+                {
+                    if (persist != null) { try { Marshal.ReleaseComObject(persist); } catch { } }
+                    if (link != null) { try { Marshal.ReleaseComObject(link); } catch { } }
+                }
+                if (hadOriginal) File.Replace(tempPath, fullShortcut, backupPath, true);
+                else File.Move(tempPath, fullShortcut);
+                installed = true;
+                string iconSpec = string.IsNullOrEmpty(iconPath) ? "" : iconPath + "," + iconIndex;
+                if (!SetShortcutIdentity(fullShortcut, appId, iconSpec))
+                    throw new InvalidOperationException("无法写入快捷方式身份。");
+                succeeded = true;
+                RefreshShellItem(fullShortcut);
+            }
+            catch
+            {
+                if (installed)
+                {
+                    try { if (File.Exists(fullShortcut)) File.Delete(fullShortcut); } catch { }
+                    if (hadOriginal && File.Exists(backupPath)) { try { File.Move(backupPath, fullShortcut); } catch { } }
+                }
+                throw;
+            }
+            finally
+            {
+                if (File.Exists(tempPath)) { try { File.Delete(tempPath); } catch { } }
+                if (succeeded && File.Exists(backupPath)) { try { File.Delete(backupPath); } catch { } }
+            }
+        }
     }
 
     public static class UiDraw
@@ -838,41 +958,10 @@ namespace MiPurifierNext.Ui
             using (SolidBrush b = new SolidBrush(color)) g.FillPath(b, p);
         }
 
-        public static void FillRoundGradient(Graphics g, RectangleF r, float radius, Color from, Color to, float angle)
-        {
-            if (r.Width <= 0f || r.Height <= 0f) return;
-            using (GraphicsPath p = RoundRect(r, radius))
-            using (LinearGradientBrush b = new LinearGradientBrush(r, from, to, angle)) g.FillPath(b, p);
-        }
-
         public static void StrokeRound(Graphics g, Color color, RectangleF r, float radius, float width)
         {
             using (GraphicsPath p = RoundRect(r, radius))
             using (Pen pen = new Pen(color, width)) { pen.Alignment = PenAlignment.Inset; g.DrawPath(pen, p); }
-        }
-
-        public static void DrawBrandMark(Graphics g, RectangleF r)
-        {
-            FillRound(g, Color.White, r, r.Width * 0.3f);
-            StrokeRound(g, UiTheme.Line, new RectangleF(r.X + 0.5f * r.Width / 36f, r.Y + 0.5f * r.Width / 36f, r.Width - r.Width / 36f, r.Height - r.Width / 36f), r.Width * 0.3f, Math.Max(1f, r.Width / 36f));
-            float cx = r.X + r.Width / 2f;
-            float cy = r.Y + r.Height / 2f;
-            float rr = r.Width * 0.3f;
-            float wTrack = Math.Max(1f, r.Width * 0.042f);
-            float wArc = Math.Max(1.3f, r.Width * 0.064f);
-            using (Pen track = new Pen(UiTheme.Track, wTrack))
-                g.DrawEllipse(track, cx - rr, cy - rr, rr * 2f, rr * 2f);
-            using (Pen arc = new Pen(UiTheme.Primary, wArc))
-            {
-                arc.StartCap = LineCap.Round;
-                arc.EndCap = LineCap.Round;
-                for (int i = 0; i < 3; i++) g.DrawArc(arc, cx - rr, cy - rr, rr * 2f, rr * 2f, -90f + i * 120f, 84f);
-            }
-            using (SolidBrush dot = new SolidBrush(UiTheme.Primary))
-            {
-                float dr = r.Width * 0.056f;
-                g.FillEllipse(dot, cx - dr, cy - dr, dr * 2f, dr * 2f);
-            }
         }
 
         public static void Glyph(Graphics g, string kind, RectangleF r, Color color, float stroke)
@@ -1051,9 +1140,7 @@ namespace MiPurifierNext.Ui
     {
         private readonly int _logicalRadius;
         private bool _nativeCorners;
-        private bool _deactivateCloseQueued;
         private bool _closing;
-        private bool _suppressAutoClose;
         protected UiSurfaceForm(int logicalRadius)
         {
             _logicalRadius = logicalRadius;
@@ -1089,23 +1176,18 @@ namespace MiPurifierNext.Ui
             ApplyRoundedRegion();
         }
 
-        protected void SetAutoCloseSuspended(bool value) { _suppressAutoClose = value; }
-
-        protected void QueueCloseAfterDeactivate()
+        protected override void Dispose(bool disposing)
         {
-            if (_suppressAutoClose || _closing || IsDisposed || Disposing || !Visible || _deactivateCloseQueued) return;
-            _deactivateCloseQueued = true;
-            try
+            if (disposing)
             {
-                BeginInvoke(new Action(delegate
+                try
                 {
-                    _deactivateCloseQueued = false;
-                    if (_suppressAutoClose || _closing || IsDisposed || Disposing || !Visible) return;
-                    if (Form.ActiveForm == this) return;
-                    Close();
-                }));
+                    Region region = Region;
+                    if (region != null) { Region = null; region.Dispose(); }
+                }
+                catch { }
             }
-            catch { _deactivateCloseQueued = false; }
+            base.Dispose(disposing);
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -1230,17 +1312,22 @@ namespace MiPurifierNext.Ui
 
             if (!Enabled)
             {
-                fill = Color.FromArgb(0xE8, 0xF0, 0xF6); border = Color.FromArgb(0xDC, 0xE7, 0xF0); ink = UiTheme.DisabledText;
+                fill = UiTheme.SurfaceMuted; border = UiTheme.Line; ink = UiTheme.DisabledText;
             }
             else if (Kind == UiButtonKind.Primary || (_selected && Kind == UiButtonKind.Secondary))
             {
                 fill = _pressed ? UiTheme.PrimaryPressed : (_hover ? UiTheme.PrimaryHover : UiTheme.Primary);
-                border = Color.FromArgb(0x1F, 0x5E, 0x8A); ink = Color.White; fontStyle = FontStyle.Bold;
+                border = fill; ink = Color.White; fontStyle = FontStyle.Bold;
             }
             else if (Kind == UiButtonKind.Danger)
             {
-                fill = _pressed ? Color.FromArgb(0xF2, 0xD1, 0xD3) : (_hover ? Color.FromArgb(0xF7, 0xDF, 0xE0) : UiTheme.DangerSoft);
-                border = Color.FromArgb(0xE7, 0xC2, 0xC4); ink = UiTheme.Danger; fontStyle = FontStyle.Bold;
+                fill = _pressed ? Color.FromArgb(0x8B, 0x2C, 0x26) : (_hover ? UiTheme.DangerHover : UiTheme.Danger);
+                border = fill; ink = Color.White; fontStyle = FontStyle.Bold;
+            }
+            else if (Kind == UiButtonKind.DangerOutline)
+            {
+                fill = _pressed ? UiTheme.DangerSoft : (_hover ? UiTheme.DangerSoft : UiTheme.Surface);
+                border = UiTheme.Danger; ink = UiTheme.Danger; fontStyle = FontStyle.Bold;
             }
             else if (Kind == UiButtonKind.Ghost)
             {
@@ -1249,9 +1336,9 @@ namespace MiPurifierNext.Ui
             }
             else
             {
-                fill = _pressed ? Color.FromArgb(0xE1, 0xEF, 0xFA) : (_hover ? Color.White : Color.FromArgb(212, 255, 255, 255));
-                border = _hover ? Color.FromArgb(0xB7, 0xD2, 0xE6) : Color.FromArgb(235, 203, 222, 237);
-                ink = (_hover || _pressed) ? UiTheme.Text : UiTheme.Text2;
+                fill = _pressed ? UiTheme.AccentSoft : (_hover ? UiTheme.AccentSoft : UiTheme.Surface);
+                border = _hover || _pressed ? UiTheme.LineStrong : UiTheme.Line;
+                ink = UiTheme.Text;
             }
 
             UiDraw.FillRound(g, fill, r, radius);
@@ -1326,23 +1413,135 @@ namespace MiPurifierNext.Ui
 
     public class UiDetailsDialog : UiSurfaceForm
     {
+        private const int LogicalWidth = 300;
+        private const int LogicalHeight = 300;
+        private const int ContentLogicalHeight = 512;
+        private const int WH_MOUSE_LL = 14;
+        private const int WM_LBUTTONDOWN = 0x0201;
+        private const int WM_RBUTTONDOWN = 0x0204;
         private readonly UiMainView _view;
         private readonly UiWinButton _close = new UiWinButton();
+        private int _scroll;
+        private bool _showWithoutActivation;
+        private IntPtr _mouseHook = IntPtr.Zero;
+        private LowLevelMouseProc _mouseHookProc;
+
+        private delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT { public int X; public int Y; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MSLLHOOKSTRUCT { public POINT pt; public uint mouseData; public uint flags; public uint time; public IntPtr dwExtraInfo; }
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
+        [DllImport("user32.dll")]
+        private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+        [DllImport("user32.dll")]
+        private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto)]
+        private static extern IntPtr GetModuleHandle(string lpModuleName);
 
         public UiDetailsDialog(UiMainView view) : base(22)
         {
             _view = view ?? new UiMainView();
+            AccessibleRole = AccessibleRole.Dialog;
+            AccessibleDescription = BuildAccessibleSummary(_view);
             Text = "运行与设备详情";
             ShowInTaskbar = false;
+            TopMost = true;
             _close.IconKind = "close"; _close.DangerOnHover = true; _close.BackColor = UiTheme.Surface; _close.AccessibleName = "关闭";
             Controls.Add(_close);
             _close.Click += delegate { Close(); };
         }
 
+        protected override bool ShowWithoutActivation { get { return _showWithoutActivation; } }
+
+        public void ShowPopup(bool noActivate)
+        {
+            _showWithoutActivation = noActivate;
+            IntPtr handle = Handle;
+            SettleClientSize(LogicalWidth, LogicalHeight);
+            LayoutControls();
+            Rectangle work = Screen.FromPoint(Cursor.Position).WorkingArea;
+            Location = UiCompactPlacement.BottomRight(work, Size, S(8));
+            if (!Visible) Show();
+            if (noActivate) InstallMouseHook();
+            else
+            {
+                UninstallMouseHook();
+                try { Activate(); } catch { }
+            }
+        }
+
+        protected override void OnActivated(EventArgs e)
+        {
+            UninstallMouseHook();
+            base.OnActivated(e);
+        }
+
+        protected override void OnDeactivate(EventArgs e)
+        {
+            base.OnDeactivate(e);
+            if (Visible) Close();
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            if (!Visible) UninstallMouseHook();
+            base.OnVisibleChanged(e);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            UninstallMouseHook();
+            base.Dispose(disposing);
+        }
+
+        private void InstallMouseHook()
+        {
+            if (_mouseHook != IntPtr.Zero) return;
+            try
+            {
+                _mouseHookProc = MouseHookProc;
+                _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseHookProc, GetModuleHandle(null), 0);
+            }
+            catch
+            {
+                _mouseHook = IntPtr.Zero;
+                _mouseHookProc = null;
+            }
+        }
+
+        private void UninstallMouseHook()
+        {
+            if (_mouseHook != IntPtr.Zero)
+            {
+                try { UnhookWindowsHookEx(_mouseHook); } catch { }
+                _mouseHook = IntPtr.Zero;
+            }
+            _mouseHookProc = null;
+        }
+
+        private IntPtr MouseHookProc(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode >= 0 && Visible && (wParam == new IntPtr(WM_LBUTTONDOWN) || wParam == new IntPtr(WM_RBUTTONDOWN)))
+            {
+                try
+                {
+                    MSLLHOOKSTRUCT data = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
+                    if (data.pt.X < Left || data.pt.X >= Right || data.pt.Y < Top || data.pt.Y >= Bottom)
+                    {
+                        try { BeginInvoke(new Action(Close)); } catch { }
+                    }
+                }
+                catch { }
+            }
+            return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+        }
+
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            ClientSize = new Size(S(600), S(440));
+            ClientSize = new Size(S(LogicalWidth), S(LogicalHeight));
             ApplyRoundedRegion();
             LayoutControls();
         }
@@ -1350,7 +1549,7 @@ namespace MiPurifierNext.Ui
         protected override void OnDpiChanged(DpiChangedEventArgs e)
         {
             base.OnDpiChanged(e);
-            ClientSize = new Size((int)Math.Round(600 * e.DeviceDpiNew / 96f), (int)Math.Round(440 * e.DeviceDpiNew / 96f));
+            ClientSize = new Size((int)Math.Round(LogicalWidth * e.DeviceDpiNew / 96f), (int)Math.Round(LogicalHeight * e.DeviceDpiNew / 96f));
             ApplyRoundedRegion();
             LayoutControls();
             Invalidate();
@@ -1358,27 +1557,72 @@ namespace MiPurifierNext.Ui
 
         private void LayoutControls()
         {
-            _close.Bounds = S(558, 14, 26, 26);
+            _close.Bounds = S(256, 12, 28, 28);
         }
 
         public void PrepareToShow(Form owner)
         {
             IntPtr h = Handle;
-            SettleClientSize(600, 440);
+            SettleClientSize(LogicalWidth, LogicalHeight);
             LayoutControls();
             CenterOnOwnerOrScreen(owner);
         }
 
+        private int MaxScrollPixels()
+        {
+            int viewH = Math.Max(1, Height - S(8) - S(60));
+            return Math.Max(0, S(ContentLogicalHeight) - viewH);
+        }
+
+        private void ScrollBy(int delta)
+        {
+            int max = MaxScrollPixels();
+            int next = Math.Max(0, Math.Min(max, _scroll + delta));
+            if (next == _scroll) return;
+            _scroll = next;
+            Invalidate();
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            ScrollBy(e.Delta > 0 ? -S(40) : S(40));
+        }
+
         protected override void OnMouseDown(MouseEventArgs e)
         {
-            if (e.Button == MouseButtons.Left && e.Y < S(58)) { DragWindow(); return; }
+            if (e.Button == MouseButtons.Left && e.Y < S(56)) { DragWindow(); return; }
             base.OnMouseDown(e);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
             if (e.KeyCode == Keys.Escape) { e.Handled = true; Close(); return; }
+            if (e.KeyCode == Keys.Down) { ScrollBy(S(26)); e.Handled = true; return; }
+            if (e.KeyCode == Keys.Up) { ScrollBy(-S(26)); e.Handled = true; return; }
+            if (e.KeyCode == Keys.PageDown) { ScrollBy(S(180)); e.Handled = true; return; }
+            if (e.KeyCode == Keys.PageUp) { ScrollBy(-S(180)); e.Handled = true; return; }
+            if (e.KeyCode == Keys.Home) { _scroll = 0; Invalidate(); e.Handled = true; return; }
+            if (e.KeyCode == Keys.End) { _scroll = MaxScrollPixels(); Invalidate(); e.Handled = true; return; }
             base.OnKeyDown(e);
+        }
+
+        private static string BuildAccessibleSummary(UiMainView v)
+        {
+            if (v == null) return "";
+            StringBuilder sb = new StringBuilder();
+            sb.Append("运行与设备详情。");
+            sb.Append("温控策略 ").Append(v.StrategyText).Append("；");
+            sb.Append("游戏锁 ").Append(v.GameLockText).Append("；");
+            sb.Append("CPU 温度 ").Append(v.CpuTempText).Append("，负载 ").Append(v.CpuLoadText).Append("；");
+            sb.Append("GPU 温度 ").Append(v.GpuTempText).Append("，负载 ").Append(v.GpuLoadText).Append("；");
+            sb.Append("在线 ").Append(v.OnlineText).Append("；");
+            sb.Append("设备模式 ").Append(v.DeviceModeText).Append("；");
+            sb.Append("当前档位 ").Append(v.GearText).Append("；");
+            sb.Append("室温 ").Append(v.RoomTempText).Append("，湿度 ").Append(v.HumidityText).Append("；");
+            sb.Append("PM2.5 ").Append(v.Pm25ValueText).Append("；");
+            sb.Append("滤芯 ").Append(v.FilterText).Append("。");
+            return sb.ToString();
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -1387,63 +1631,89 @@ namespace MiPurifierNext.Ui
             float s = UiScale;
             g.Clear(UiTheme.Surface);
             UiDraw.Configure(g);
-            TextRenderer.DrawText(g, "运行与设备详情", UiTheme.Font(18f * s, FontStyle.Bold),
-                new Rectangle((int)Math.Round(22f * s), (int)Math.Round(15f * s), (int)Math.Round(520f * s), (int)Math.Round(30f * s)), UiTheme.Text,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-            TextRenderer.DrawText(g, "只读快照 · 不改变控制状态", UiTheme.Font(10.5f * s, FontStyle.Regular),
-                new Rectangle((int)Math.Round(22f * s), (int)Math.Round(44f * s), (int)Math.Round(520f * s), (int)Math.Round(18f * s)), UiTheme.Muted,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
 
-            DrawCard(g, s, 20f, 76f, 272f, 344f, UiTheme.PanelLeft, "运行", _view.ControlDetailText);
-            DrawCard(g, s, 308f, 76f, 272f, 344f, UiTheme.PanelRight, "设备", _view.Online ? "实时快照 · " + _view.SyncText : "设备离线");
+            int top = S(60);
+            int viewH = Math.Max(1, Height - S(8) - top);
+            int contentPx = S(ContentLogicalHeight);
+            int maxScroll = Math.Max(0, contentPx - viewH);
+            if (_scroll > maxScroll) _scroll = maxScroll;
+            if (_scroll < 0) _scroll = 0;
 
-            float ly = 128f;
-            DrawRow(g, s, 36f, ly, 240f, "温控策略", _view.StrategyText); ly += 30f;
-            DrawRow(g, s, 36f, ly, 240f, "游戏锁", _view.GameLockText); ly += 30f;
-            DrawRow(g, s, 36f, ly, 240f, "风扇联动", _view.FanLinkText); ly += 30f;
-            DrawRow(g, s, 36f, ly, 240f, "手动控制", _view.ManualOverride ? (_view.ManualPending ? "正在应用" : "手动") : "关闭"); ly += 30f;
-            DrawRow(g, s, 36f, ly, 240f, "慢中值", _view.SlowValueText); ly += 30f;
-            DrawRow(g, s, 36f, ly, 240f, "CPU 温度 / 负载", _view.CpuTempText + " · " + _view.CpuLoadText); ly += 30f;
-            DrawRow(g, s, 36f, ly, 240f, "GPU 温度 / 负载", _view.GpuTempText + " · " + _view.GpuLoadText); ly += 30f;
-            DrawRow(g, s, 36f, ly, 240f, "升 / 回落阈值", _view.HighThresholdText + " / " + _view.LowThresholdText);
+            int y = top - _scroll;
+            DrawSectionHeader(g, s, ref y, "运行");
+            DrawRow(g, s, ref y, "温控策略", _view.StrategyText);
+            DrawRow(g, s, ref y, "游戏锁", _view.GameLockText);
+            DrawRow(g, s, ref y, "手动控制", _view.ManualOverride ? (_view.ManualPending ? "正在应用" : "手动") : "关闭");
+            DrawRow(g, s, ref y, "慢中值", _view.SlowValueText);
+            DrawRow(g, s, ref y, "CPU 温度 / 负载", _view.CpuTempText + " · " + _view.CpuLoadText);
+            DrawRow(g, s, ref y, "GPU 温度 / 负载", _view.GpuTempText + " · " + _view.GpuLoadText);
+            DrawRow(g, s, ref y, "升 / 回落阈值", _view.HighThresholdText + " / " + _view.LowThresholdText);
+            y += S(10);
+            DrawSectionHeader(g, s, ref y, "设备");
+            DrawRow(g, s, ref y, "在线", _view.OnlineText);
+            DrawRow(g, s, ref y, "电源", !_view.PurifierPowerKnown ? "--" : (_view.PurifierPowerOn ? "开启" : "关闭"));
+            DrawRow(g, s, ref y, "设备模式", _view.DeviceModeText);
+            DrawRow(g, s, ref y, "当前档位", _view.GearText);
+            DrawRow(g, s, ref y, "转速", _view.RpmText);
+            DrawRow(g, s, ref y, "室温", _view.RoomTempText);
+            DrawRow(g, s, ref y, "湿度", _view.HumidityText);
+            DrawRow(g, s, ref y, "PM2.5", (_view.Pm25ValueText ?? "--") + (string.IsNullOrEmpty(_view.Pm25GradeText) ? "" : " · " + _view.Pm25GradeText));
+            DrawRow(g, s, ref y, "滤芯", _view.FilterText);
+            DrawRow(g, s, ref y, "滤芯预计", _view.FilterDaysText);
+            // TextRenderer 走 GDI，不受 Graphics.Clip 约束：内容画完后用底色盖回标题区与底部留白。
+            using (SolidBrush cover = new SolidBrush(UiTheme.Surface))
+            {
+                g.FillRectangle(cover, 0, 0, Width, top);
+                int bottom = top + viewH;
+                if (bottom < Height) g.FillRectangle(cover, 0, bottom, Width, Height - bottom);
+            }
+            TextRenderer.DrawText(g, "运行与设备详情", UiTheme.Font(14f * s, FontStyle.Bold),
+                new Rectangle(S(20), S(12), S(218), S(26)), UiTheme.Text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, "只读快照 · 不改变控制状态", UiTheme.Font(9.5f * s, FontStyle.Regular),
+                new Rectangle(S(20), S(36), S(218), S(16)), UiTheme.Muted,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
 
-            float ry = 128f;
-            DrawRow(g, s, 324f, ry, 240f, "在线", _view.OnlineText); ry += 25f;
-            DrawRow(g, s, 324f, ry, 240f, "电源", !_view.PurifierPowerKnown ? "--" : (_view.PurifierPowerOn ? "开启" : "关闭")); ry += 25f;
-            DrawRow(g, s, 324f, ry, 240f, "设备模式", _view.DeviceModeText); ry += 25f;
-            DrawRow(g, s, 324f, ry, 240f, "当前档位", _view.GearText); ry += 25f;
-            DrawRow(g, s, 324f, ry, 240f, "转速", _view.RpmText); ry += 25f;
-            DrawRow(g, s, 324f, ry, 240f, "室温", _view.RoomTempText); ry += 25f;
-            DrawRow(g, s, 324f, ry, 240f, "湿度", _view.HumidityText); ry += 25f;
-            DrawRow(g, s, 324f, ry, 240f, "PM2.5", (_view.Pm25ValueText ?? "--") + (string.IsNullOrEmpty(_view.Pm25GradeText) ? "" : " · " + _view.Pm25GradeText)); ry += 25f;
-            DrawRow(g, s, 324f, ry, 240f, "滤芯", _view.FilterText); ry += 25f;
-            DrawRow(g, s, 324f, ry, 240f, "滤芯预计", _view.FilterDaysText);
-
+            if (maxScroll > 0) DrawScrollBar(g, s, top, viewH, contentPx, maxScroll);
             DrawSurfaceBorder(g);
         }
 
-        private static void DrawCard(Graphics g, float s, float x, float y, float w, float h, Color fill, string title, string detail)
+        private const int DetailRowHeight = 26;
+
+        private void DrawSectionHeader(Graphics g, float s, ref int y, string title)
         {
-            RectangleF r = new RectangleF(x * s, y * s, w * s, h * s);
-            UiDraw.FillRound(g, fill, r, 18f * s);
-            UiDraw.StrokeRound(g, Color.FromArgb(235, 255, 255, 255), new RectangleF(r.X + 0.5f * s, r.Y + 0.5f * s, r.Width - s, r.Height - s), 18f * s, Math.Max(1f, s));
-            TextRenderer.DrawText(g, title, UiTheme.Font(13f * s, FontStyle.Bold),
-                new Rectangle((int)Math.Round((x + 16f) * s), (int)Math.Round((y + 12f) * s), (int)Math.Round(90f * s), (int)Math.Round(20f * s)), UiTheme.Text,
+            TextRenderer.DrawText(g, title, UiTheme.Font(10.5f * s, FontStyle.Bold),
+                new Rectangle(S(20), y + S(2), S(256), S(20)), UiTheme.AccentText,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-            if (!string.IsNullOrEmpty(detail))
-                TextRenderer.DrawText(g, detail, UiTheme.Font(10.5f * s, FontStyle.Regular),
-                    new Rectangle((int)Math.Round((x + 16f) * s), (int)Math.Round((y + 34f) * s), (int)Math.Round((w - 32f) * s), (int)Math.Round(16f * s)), UiTheme.Muted,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            y += S(30);
         }
 
-        private static void DrawRow(Graphics g, float s, float x, float y, float w, string key, string value)
+        private void DrawRow(Graphics g, float s, ref int y, string key, string value)
         {
-            TextRenderer.DrawText(g, key, UiTheme.Font(10.5f * s, FontStyle.Regular),
-                new Rectangle((int)Math.Round(x * s), (int)Math.Round(y * s), (int)Math.Round(w * 0.42f * s), (int)Math.Round(24f * s)), UiTheme.Muted,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-            TextRenderer.DrawText(g, string.IsNullOrEmpty(value) ? "--" : value, UiTheme.Font(11.2f * s, FontStyle.Bold),
-                new Rectangle((int)Math.Round((x + w * 0.42f) * s), (int)Math.Round(y * s), (int)Math.Round(w * 0.58f * s), (int)Math.Round(24f * s)), UiTheme.Text,
-                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            int rowH = S(DetailRowHeight);
+            TextRenderer.DrawText(g, key, UiTheme.Font(9.8f * s, FontStyle.Regular),
+                new Rectangle(S(20), y, S(104), rowH), UiTheme.Muted,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, string.IsNullOrEmpty(value) ? "--" : value, UiTheme.Font(10f * s, FontStyle.Bold),
+                new Rectangle(S(124), y, S(150), rowH), UiTheme.Text,
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            using (Pen pen = new Pen(UiTheme.Line, Math.Max(1f, s * 0.9f)))
+            {
+                pen.DashStyle = System.Drawing.Drawing2D.DashStyle.Dot;
+                g.DrawLine(pen, S(20), y + rowH, Width - S(20), y + rowH);
+            }
+            y += rowH;
+        }
+
+        private void DrawScrollBar(Graphics g, float s, int top, int viewH, int contentPx, int maxScroll)
+        {
+            int width = Math.Max(2, S(4));
+            int x = Width - S(12) - width;
+            using (SolidBrush track = new SolidBrush(UiTheme.PanelLeft)) g.FillRectangle(track, x, top, width, viewH);
+            int thumbH = Math.Max(S(24), (int)(viewH * (viewH / (double)contentPx)));
+            if (thumbH > viewH) thumbH = viewH;
+            int thumbY = top + (int)((viewH - thumbH) * (_scroll / (double)maxScroll));
+            using (SolidBrush thumb = new SolidBrush(UiTheme.Muted)) g.FillRectangle(thumb, x, thumbY, width, thumbH);
         }
     }
     public class UiConfirmDialog : UiSurfaceForm
@@ -1459,7 +1729,9 @@ namespace MiPurifierNext.Ui
         {
             _message = message ?? "";
             _informational = informationOnly;
-            Text = caption ?? "净控开源版";
+            AccessibleRole = AccessibleRole.Dialog;
+            AccessibleDescription = _message;
+            Text = caption ?? "净控";
             ShowInTaskbar = false;
             _close.IconKind = "close"; _close.DangerOnHover = true; _close.BackColor = UiTheme.Surface; _close.AccessibleName = "关闭";
             _cancel.Kind = UiButtonKind.Secondary; _cancel.Text = "取消"; _cancel.TextSize = 11.5f;
@@ -1469,7 +1741,7 @@ namespace MiPurifierNext.Ui
             _close.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
             _cancel.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
             _ok.Click += delegate { DialogResult = DialogResult.OK; Close(); };
-            if (!informationOnly && danger) CancelButton = _cancel; else CancelButton = _ok;
+            CancelButton = informationOnly ? _ok : _cancel;
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -1536,7 +1808,7 @@ namespace MiPurifierNext.Ui
             float s = UiScale;
             g.Clear(UiTheme.Surface);
             UiDraw.Configure(g);
-            string title = Text ?? "净控开源版";
+            string title = Text ?? "净控";
             TextRenderer.DrawText(g, title, UiTheme.Font(14f * s, FontStyle.Bold),
                 new Rectangle((int)(22f * s), (int)(14f * s), (int)(320f * s), (int)(30f * s)), UiTheme.Text,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);

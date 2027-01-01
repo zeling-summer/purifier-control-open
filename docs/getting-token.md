@@ -1,65 +1,77 @@
-# 获取设备令牌 / Getting the Device Token
+# 获取设备令牌
 
-## 中文
+地址查找、填写和排障步骤见[连接指南](connection-guide.md)。
 
-### 先记住三件事
+> **免责声明**：本项目是个人开发的非官方开源工具，与小米集团及米家 App 没有隶属、合作、授权或背书关系；“小米”“米家”仅用于说明兼容对象。本指南提到的第三方取令牌工具由第三方独立开发和维护，不是本项目的一部分，也未经过本项目审计；请自行了解其风险与许可证。使用本项目及第三方工具的后果由你自行判断和承担。本项目按 MIT 许可证“现状”提供，不保证设备兼容性、可用性或数据不丢失。
 
-- 设备令牌是 **32 个十六进制字符**，不是小米账号密码、短信验证码或 Wi-Fi 密码。
-- `净控开源版` 不登录小米账号，不提供账号密码输入框，也没有二维码登录或自动取令牌功能。程序不会读取原程序的 `config.json`、日志、备份或凭据。
-- 如果你已经从自己的设备设置、原程序或可靠记录中得到令牌，可以直接粘贴到连接向导的“设备令牌”框。不要使用网上他人的令牌。
+## 先记住三件事
 
-### 没有令牌时：可自行选择的第三方工具
+- 设备令牌是 **32 个十六进制字符**（数字 `0-9` 和字母 `a-f`，大小写都行），不是小米账号密码、短信验证码或 Wi-Fi 密码。
+- `净控` 不登录小米账号，不提供账号密码输入框，也没有二维码登录或自动取令牌功能。程序不会读取其他程序的 `config.json`、日志、备份或凭据。
+- 令牌一次取得可以长期使用，只有设备重置或重新配网后才可能变化。已经从自己的设备设置、其他工具或可靠记录中得到令牌，可以直接粘贴到连接向导的“设备令牌”框。不要使用网上他人的令牌。
 
-部分开源项目可以登录用户自己的小米账号，并列出账号下设备的令牌。它们不是本项目的依赖，也不会随本项目下载、启动或调用。
+## 没有令牌时：可自行选择的第三方工具
+
+部分开源项目可以登录用户自己的小米账号，并列出账号下设备的令牌。它们不是本项目的依赖，也不会随本项目下载、启动或调用。连接帮助里的“打开官方下载页”按钮只会用浏览器打开它的 GitHub 页面，不会自动下载或运行任何东西。
 
 一个常见例子是 [Xiaomi Cloud Tokens Extractor](https://github.com/PiotrMachowski/Xiaomi-cloud-tokens-extractor)：
 
-- 该项目是独立的开源工具，不是小米官方产品，也不受本项目控制或背书。其当前 GitHub 许可证为 MIT，但这不构成安全审计。
-- 小米云端接口、登录方式或工具本身都可能变化，因此它可能随时失效。它可能需要访问账号下的全部设备信息，使用前请阅读其 README、许可证和网络安全说明。
-- 只从其[官方 GitHub Releases 页面](https://github.com/PiotrMachowski/Xiaomi-cloud-tokens-extractor/releases/latest)获取程序，不从仿冒站点、网盘或群聊文件下载。
-- 如果不想向第三方工具提供账号密码，可查看该工具 README 是否提供二维码登录；不要向本项目维护者发送账号、密码、短信验证码、二维码登录会话或令牌。
-- 在私密环境中操作，不要录屏或共享屏幕。只复制你自己要控制的净化器对应的 32 位令牌，用完后关闭工具。
+- 该项目是独立的开源工具，不是小米官方产品，也不受本项目控制或背书。其 GitHub 仓库当前许可证为 MIT，但这不构成安全审计。
+- 小米云端接口、登录方式或工具本身都可能变化，因此它可能随时失效。使用它需要登录你自己的小米账号，并读取账号下的设备列表（名称、IP、令牌等）。
+- 只从其[官方 GitHub Releases 页面](https://github.com/PiotrMachowski/Xiaomi-cloud-tokens-extractor/releases/latest)获取 `token_extractor.exe`，不从仿冒站点、网盘或群聊文件下载。
+- 在私密环境中操作，不要录屏或共享屏幕。不要向本项目维护者发送账号、密码、短信验证码、二维码登录会话或令牌。
 
-工具可能给出账号下多个设备的名称、IP 和令牌。不要把它们发到公开 issue、截图或聊天中。
+### 操作步骤（Windows）
 
-### 把令牌填入净控开源版
+1. **下载**：打开上面的官方 Releases 页面，在最新版本的 **Assets** 里下载 `token_extractor.exe`。如果 Windows 提示“已保护你的电脑”，只有在确认地址是 `github.com/PiotrMachowski/Xiaomi-cloud-tokens-extractor` 时才点“更多信息 → 仍要运行”；不确定就关闭窗口，不要运行。
+
+2. **运行并选择扫码登录**：双击 `token_extractor.exe`，会出现一个黑色命令行窗口。看到 `p/q:` 提示时输入 `q` 再按回车。`q` 表示使用二维码登录，不需要在工具里输入小米账号密码。
+
+3. **手机扫码并在米家 App 确认**：工具会打印一个本地地址 `http://127.0.0.1:31415`。把这个地址复制到浏览器打开，页面上会显示二维码；没有显示时，看命令行窗口里提示的二维码图片路径。打开手机米家 App → 右上角“+” →“扫一扫”→ 扫描二维码 → 在手机上确认登录。**不要关闭黑色窗口**，直到下一步输出结果。
+
+4. **选择账号服务器地区**：登录成功后，工具会提示 `Select server (one of: cn, de, us, ru, tw, sg, in, i2; ...)`。中国大陆注册的小米账号输入 `cn` 再按回车；账号在其他地区就输入对应代码。不确定时直接回车，它会逐个查询所有地区，但更慢。
+
+5. **找到净化器那一行**：结果按设备分块显示，类似：
+
+   ```text
+   ---------
+   NAME:      客厅净化器
+   ID:        123456789
+   MAC:       ...
+   IP:        192.0.2.20
+   TOKEN:     这里是一串 32 位十六进制字符
+   MODEL:     zhimi.airpurifier.xxx
+   ---------
+   ```
+
+   找到 `NAME` 和你在米家 App 里给净化器起的名字一致（或 `MODEL` 是净化器型号）的那一块，复制 `TOKEN:` 后面的值。若有多个净化器，用名字和 `IP` 一起确认。不要复制 `ID`、`MAC` 或 `IP`。
+
+6. **核对复制的内容**：令牌应当正好 32 个字符，只包含 `0-9` 和 `a-f`（大小写都行），没有空格、没有 `0x` 前缀、没有换行。不确定长度时先粘到记事本里数一数，再复制回程序。
+
+7. **填写并测试**：回到 `净控` 的连接向导，填好同一台净化器的 IPv4 地址（上面同一块的 `IP`），把令牌粘贴到“设备令牌”框，点“测试并连接”。
+
+8. **用完收尾**：看到 `Press ENTER to finish` 时在黑色窗口按回车即可关闭；不再需要这个工具时，可以删除 `token_extractor.exe`。关闭工具不会让令牌失效。
+
+### 如果登录或取令牌失败
+
+| 现象 | 处理 |
+| --- | --- |
+| 二维码扫不了或过期 | 关闭黑色窗口，重新运行并选 `q`，重新生成二维码；确认手机米家 App 登录的是同一个小米账号 |
+| 登录后提示 `No homes found for server` 或 `No devices found` | 多半是服务器地区选错，也可能该地区下确实没有设备。重新运行，在 `Select server` 时输入账号实际所在地区（国内账号为 `cn`）；不确定时直接回车查全部地区 |
+| 选密码登录（`p`）时卡在验证码 | 验证码邮件可能延迟，检查垃圾邮件；同一账号的 2FA 请求每天约 3–5 次（因地区而异），超限只能等次日。普通用户建议直接用二维码 `q` 登录，通常不需要密码和验证码 |
+| 提示账号或密码错误、需要验证 | 先在米家 App 确认账号状态；关掉网络代理、广告拦截或 DNS 过滤后重试；仍不行就隔一段时间再试 |
+| 杀毒软件拦截 `token_extractor.exe` | 它是由 Python 脚本打包成的命令行 exe，部分杀毒软件可能误报。只从官方 Releases 下载；仍不放心就不要运行它，或者在自己已安装的 Python 环境中按该项目的 GitHub 仓库说明运行它的源码；不要从别处下载“绿色版” |
+| 工具打不开或闪退 | 换一台电脑或网络重试，或查看该项目 README 和 Issues；本项目无法修复或保证它可用 |
+
+如果你的小米账号开启了二次验证，或工具要求验证码，优先改用二维码登录；不要为了绕过验证去关闭账号安全设置。
+
+## 把令牌填入净控
 
 1. 在连接向导中输入净化器 IPv4 地址，或选择自动发现的候选地址。
 2. 把令牌粘贴到“设备令牌”框并点击“测试并连接”。
 3. 只有实际读取设备状态成功后，程序才使用当前 Windows 用户的 DPAPI 加密保存连接记录。
 4. 如果连接失败，请先确认令牌是否对应这台设备，再检查地址、网络和防火墙；不要把令牌贴进反馈内容。
 
+不要在 issue、截图或聊天中发送令牌、`credentials.dat`、设备 ID 或原始 IP。工具可能给出账号下多个设备的名称、IP 和令牌，只复制你要控制的那台净化器。
+
 其他同类工具也可能存在，但本项目没有逐一审计。项目只提供说明，不保证外部工具的链接、接口或可用性长期有效。
-
----
-
-## English
-
-### Three things to know
-
-- A device token is **32 hexadecimal characters**. It is not a Xiaomi password, a verification code, or a Wi-Fi password.
-- `Purifier Control Open` does not sign in to a Xiaomi account, has no account-password field, and has no QR login or automatic token extraction. It does not read the original application's `config.json`, logs, backups, or credentials.
-- If you already have the token from your own device setup, the original application, or a trusted record, paste it directly into the connection wizard's "Device token" field. Never use someone else's token.
-
-### If you do not have the token: an optional third-party tool
-
-Some open-source projects can sign in to the user's own Xiaomi account and list tokens for devices in that account. They are not dependencies of this project and are not downloaded, launched, or called by this application.
-
-One common example is [Xiaomi Cloud Tokens Extractor](https://github.com/PiotrMachowski/Xiaomi-cloud-tokens-extractor):
-
-- It is an independent open-source tool, not an official Xiaomi product, and is neither controlled nor endorsed by this project. Its current GitHub license is MIT, which is not a security audit.
-- Xiaomi cloud endpoints, login methods, or the tool itself may change, so the tool may stop working at any time. It may need access to information for every device in the account. Read its README, license, and network/security notes before using it.
-- Obtain it only from its [official GitHub Releases page](https://github.com/PiotrMachowski/Xiaomi-cloud-tokens-extractor/releases/latest), not from lookalike sites, file-sharing links, or chat attachments.
-- If you do not want to give a third-party tool your account password, check whether its README offers QR login. Never send your account, password, SMS code, QR login session, or device token to this project's maintainers.
-- Use it in private, without screen sharing or recording. Copy only the 32-character token for the purifier you intend to control, then close the tool.
-
-The tool may display names, IP addresses, and tokens for several devices. Do not post them in public issues, screenshots, or chat.
-
-### Enter the token in Purifier Control Open
-
-1. Enter the purifier's IPv4 address in the connection wizard, or select a discovered candidate.
-2. Paste the token into "Device token" and select "Test and connect".
-3. Only after an actual device-state read succeeds does the application save the connection with DPAPI for the current Windows user.
-4. If the connection fails, verify that the token belongs to this device, then check the address, network, and firewall. Do not paste the token into feedback.
-
-Other similar tools may exist, but this project has not audited them individually. The project provides instructions only and does not guarantee that external tools, links, APIs, or availability will remain valid.

@@ -13,6 +13,9 @@ namespace MiPurifierNext
     public sealed class MiIoClient
     {
         private const int Port = 54321;
+
+        // 设备写入闸门：在线控制写入与关机 off 互斥，保证关机 off 总是最后一次写入。
+        internal static readonly object DeviceWriteGate = new object();
         private readonly string _ip;
         private readonly int _port;
         private readonly byte[] _token;
@@ -22,13 +25,12 @@ namespace MiPurifierNext
         private UdpClient _udp;
         private long _did;
         private long _stamp;
-        private DateTime _stampUpdated = DateTime.MinValue;
-        private int _messageId = 100;
+        private double _stampUpdatedMono = double.NegativeInfinity;
+        private int _messageId = CreateInitialMessageId();
 
         public long DeviceId { get { return _did; } }
         public long DeviceTimestamp { get { return _stamp; } }
         public string Ip { get { return _ip; } }
-        public DateTime StampUpdated { get { return _stampUpdated; } }
 
         public MiIoClient(string ip, string tokenHex, int timeoutMs)
             : this(ip, tokenHex, timeoutMs, Port)
@@ -89,7 +91,7 @@ namespace MiPurifierNext
                 if (did == 0 || did == 0xFFFFFFFF) return false;
                 _did = did;
                 if (ts > _stamp) _stamp = ts;
-                _stampUpdated = DateTime.UtcNow;
+                _stampUpdatedMono = PolicyEngine.MonotonicSec();
                 return true;
             }
             catch { return false; }
@@ -99,8 +101,7 @@ namespace MiPurifierNext
         public bool EnsureFreshStamp(int maxAgeSec)
         {
             if (_udp == null || _did == 0) return false;
-            if (_stampUpdated != DateTime.MinValue &&
-                (DateTime.UtcNow - _stampUpdated).TotalSeconds < maxAgeSec) return true;
+            if ((PolicyEngine.MonotonicSec() - _stampUpdatedMono) < maxAgeSec) return true;
             return Handshake();
         }
 
@@ -173,10 +174,10 @@ namespace MiPurifierNext
 
         private Dictionary<string, object> ReceiveResponse(int expectedId, long sentStamp)
         {
-            DateTime deadline = DateTime.UtcNow.AddMilliseconds(Math.Max(50, _timeoutMs));
+            double deadline = PolicyEngine.MonotonicSec() + Math.Max(50, _timeoutMs) / 1000.0;
             while (true)
             {
-                int remain = (int)Math.Ceiling((deadline - DateTime.UtcNow).TotalMilliseconds);
+                int remain = (int)Math.Ceiling((deadline - PolicyEngine.MonotonicSec()) * 1000.0);
                 if (remain <= 0) throw new IOException("响应超时");
                 _udp.Client.ReceiveTimeout = Math.Max(1, remain);
                 IPEndPoint ep = new IPEndPoint(IPAddress.Any, 0);
@@ -190,7 +191,7 @@ namespace MiPurifierNext
                 {
                     long emptyTs = Be32(resp, 12);
                     if (emptyTs > _stamp) _stamp = emptyTs;
-                    _stampUpdated = DateTime.UtcNow;
+                    _stampUpdatedMono = PolicyEngine.MonotonicSec();
                     return obj;
                 }
 
@@ -204,7 +205,7 @@ namespace MiPurifierNext
 
                 long ts = Be32(resp, 12);
                 if (ts > _stamp) _stamp = ts;
-                _stampUpdated = DateTime.UtcNow;
+                _stampUpdatedMono = PolicyEngine.MonotonicSec();
 
                 object error;
                 if (obj.TryGetValue("error", out error) && error != null)
@@ -219,6 +220,7 @@ namespace MiPurifierNext
             if (resp[0] != 0x21 || resp[1] != 0x31) throw new IOException("miIO 响应头无效");
             int declared = (resp[2] << 8) | resp[3];
             if (declared != resp.Length) throw new IOException("miIO 响应长度不一致");
+            if (_did == 0 || Be32(resp, 8) != _did) throw new IOException("miIO 响应设备 ID 不匹配");
 
             byte[] header = new byte[16];
             Array.Copy(resp, 0, header, 0, 16);
@@ -240,11 +242,15 @@ namespace MiPurifierNext
             }
             catch (Exception ex) { throw new IOException("miIO 响应解密失败", ex); }
 
-            // set_* 回包可能解密去填充后为空；只在报文时间戳不早于本请求时接受。
+            // set_* 回包可能解密去填充后为空；过期空 ACK 忽略并继续等本事务响应。
             if (string.IsNullOrEmpty(text))
-                return Be32(resp, 12) < sentStamp ? null : new Dictionary<string, object>();
+                return Be32(resp, 12) < sentStamp - 1 ? null : new Dictionary<string, object>();
+            // 非空响应的时间戳不得早于本请求（设备实际回 sentStamp - 1，放行差 1），防止旧响应重放。
+            if (Be32(resp, 12) < sentStamp - 1) throw new IOException("miIO 响应时间戳过期");
 
-            Dictionary<string, object> obj = new JavaScriptSerializer().DeserializeObject(text) as Dictionary<string, object>;
+            Dictionary<string, object> obj;
+            try { obj = new JavaScriptSerializer().DeserializeObject(text) as Dictionary<string, object>; }
+            catch { throw new IOException("miIO 响应 JSON 无效"); }
             if (obj == null) throw new IOException("miIO 响应 JSON 无效");
             return obj;
         }
@@ -318,6 +324,17 @@ namespace MiPurifierNext
             using (MD5 md5 = MD5.Create()) return md5.ComputeHash(data);
         }
 
+        private static int CreateInitialMessageId()
+        {
+            try
+            {
+                byte[] b = new byte[4];
+                using (RNGCryptoServiceProvider rng = new RNGCryptoServiceProvider()) { rng.GetBytes(b); }
+                return (int)(BitConverter.ToUInt32(b, 0) & 0x3FFFFFFF) + 1;
+            }
+            catch { return new Random().Next(1, 0x3FFFFFFF); }
+        }
+
         private static byte[] HexToBytes(string hex)
         {
             string h = (hex ?? "").Replace(":", "").Replace("-", "").Replace(" ", "").Trim();
@@ -341,73 +358,78 @@ namespace MiPurifierNext
         }
 
         /// <summary>关机专用：先握手刷新 ts，再发关机包，不等待长回话。</summary>
-        public static void SendPowerOffFast(string ip, string tokenHex, bool enabled, string logPath)
+        public static void SendPowerOffFast(string ip, string tokenHex, bool enabled, string logPath, long expectedDeviceId = 0)
         {
-            SendPowerOffFast(ip, tokenHex, enabled, logPath, Port);
+            SendPowerOffFast(ip, tokenHex, enabled, logPath, Port, expectedDeviceId);
         }
 
-        internal static void SendPowerOffFast(string ip, string tokenHex, bool enabled, string logPath, int port)
+        internal static void SendPowerOffFast(string ip, string tokenHex, bool enabled, string logPath, int port, long expectedDeviceId = 0)
         {
             if (!enabled) return;
-            string tag = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
-            byte[] token = HexToBytes(tokenHex);
-            byte[] key = Md5(token);
-            byte[] combined = new byte[32];
-            Array.Copy(key, 0, combined, 0, 16);
-            Array.Copy(token, 0, combined, 16, 16);
-            byte[] iv = Md5(combined);
-            Exception lastErr = null;
-            // 关机阶段网络可能已开始降功耗，最多尝试 2 轮（每轮握手+下发限时 ~0.6s），收到 ACK 立即结束
-            for (int attempt = 1; attempt <= 2; attempt++)
+            lock (DeviceWriteGate)
             {
-                try
+                string tag = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+                byte[] token = HexToBytes(tokenHex);
+                byte[] key = Md5(token);
+                byte[] combined = new byte[32];
+                Array.Copy(key, 0, combined, 0, 16);
+                Array.Copy(token, 0, combined, 16, 16);
+                byte[] iv = Md5(combined);
+                Exception lastErr = null;
+                // 关机阶段网络可能已开始降功耗，最多尝试 2 轮（每轮握手+下发限时 ~0.6s），收到 ACK 立即结束
+                for (int attempt = 1; attempt <= 2; attempt++)
                 {
-                    using (UdpClient udp = new UdpClient())
+                    try
                     {
-                        udp.Client.ReceiveTimeout = 220;
-                        udp.Client.SendTimeout = 220;
-                        udp.Connect(ip, port);
-                        byte[] hello = new byte[32];
-                        hello[0] = 0x21; hello[1] = 0x31; hello[2] = 0x00; hello[3] = 0x20;
-                        for (int i = 4; i < 32; i++) hello[i] = 0xFF;
-                        udp.Send(hello, hello.Length);
-                        IPEndPoint ep = new IPEndPoint(IPAddress.Any, 0);
-                        byte[] resp = udp.Receive(ref ep);
-                        if (resp == null || resp.Length < 32) throw new IOException("握手无响应");
-                        long did = Be32(resp, 8);
-                        long ts = Be32(resp, 12);
-                        if (did == 0) throw new IOException("设备 ID 无效");
-                        byte[] packet = BuildPacket("{\"id\":9001,\"method\":\"set_power\",\"params\":[\"off\"]}",
-                            token, key, iv, did, ts + 1);
-                        udp.Send(packet, packet.Length);
-                        byte[] probe = null;
-                        try { probe = udp.Receive(ref ep); } catch { }
-                        if (IsPowerOffAck(probe, token, key, iv, 9001, ts + 1))
+                        using (UdpClient udp = new UdpClient())
                         {
-                            AppendLog(logPath, tag + "  power-off ok attempt=" + attempt + " probe=" + probe.Length + "B");
-                            return;
+                            udp.Client.ReceiveTimeout = 220;
+                            udp.Client.SendTimeout = 220;
+                            udp.Connect(ip, port);
+                            byte[] hello = new byte[32];
+                            hello[0] = 0x21; hello[1] = 0x31; hello[2] = 0x00; hello[3] = 0x20;
+                            for (int i = 4; i < 32; i++) hello[i] = 0xFF;
+                            udp.Send(hello, hello.Length);
+                            IPEndPoint ep = new IPEndPoint(IPAddress.Any, 0);
+                            byte[] resp = udp.Receive(ref ep);
+                            if (resp == null || resp.Length < 32) throw new IOException("握手无响应");
+                            long did = Be32(resp, 8);
+                            long ts = Be32(resp, 12);
+                            if (did == 0 || did == 0xFFFFFFFF) throw new IOException("设备 ID 无效");
+                            if (expectedDeviceId > 0 && did != expectedDeviceId) throw new IOException("设备 ID 不匹配");
+                            byte[] packet = BuildPacket("{\"id\":9001,\"method\":\"set_power\",\"params\":[\"off\"]}",
+                                token, key, iv, did, ts + 1);
+                            udp.Send(packet, packet.Length);
+                            byte[] probe = null;
+                            try { probe = udp.Receive(ref ep); } catch { }
+                            if (IsPowerOffAck(probe, token, key, iv, 9001, ts + 1, expectedDeviceId))
+                            {
+                                AppendLog(logPath, tag + "  power-off ok attempt=" + attempt + " probe=" + probe.Length + "B");
+                                return;
+                            }
+                            lastErr = new IOException(probe == null ? "关机回包超时" : ("关机回包无效（" + probe.Length + "B）"));
+                            AppendLog(logPath, tag + "  power-off attempt " + attempt + " no valid ack");
                         }
-                        lastErr = new IOException(probe == null ? "关机回包超时" : ("关机回包无效（" + probe.Length + "B）"));
-                        AppendLog(logPath, tag + "  power-off attempt " + attempt + " no valid ack");
+                    }
+                    catch (Exception ex)
+                    {
+                        lastErr = ex;
+                        AppendLog(logPath, tag + "  power-off attempt " + attempt + " failed: " + ex.Message);
                     }
                 }
-                catch (Exception ex)
-                {
-                    lastErr = ex;
-                    AppendLog(logPath, tag + "  power-off attempt " + attempt + " failed: " + ex.Message);
-                }
+                if (lastErr != null)
+                    AppendLog(logPath, tag + "  power-off failed: " + lastErr.Message);
             }
-            if (lastErr != null)
-                AppendLog(logPath, tag + "  power-off failed: " + lastErr.Message);
         }
 
-        private static bool IsPowerOffAck(byte[] resp, byte[] token, byte[] key, byte[] iv, int expectedId, long sentStamp)
+        private static bool IsPowerOffAck(byte[] resp, byte[] token, byte[] key, byte[] iv, int expectedId, long sentStamp, long expectedDid)
         {
             if (resp == null || resp.Length <= 32) return false;
             if (resp[0] != 0x21 || resp[1] != 0x31) return false;
             int declared = (resp[2] << 8) | resp[3];
             if (declared != resp.Length) return false;
-            if (Be32(resp, 12) < sentStamp) return false; // 旧回包不算本次 ACK
+            if (expectedDid > 0 && Be32(resp, 8) != expectedDid) return false;
+            if (Be32(resp, 12) < sentStamp - 1) return false; // 旧回包不算本次 ACK（设备可能回 sentStamp-1）
             byte[] header = new byte[16];
             Array.Copy(resp, 0, header, 0, 16);
             int cipherLen = resp.Length - 32;

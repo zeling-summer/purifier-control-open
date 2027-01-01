@@ -8,7 +8,7 @@ namespace MiPurifierNext
 {
     /// <summary>
     /// 温控策略离线仿真与自检：纯数学闭环热模型，不联网、不读设备、不改 config.json。
-    /// 用法：净控开源版.exe -SimulateTemp  →  输出用户数据目录下的 logs\温控策略模拟报告.txt
+    /// 用法：净控.exe -SimulateTemp  →  输出用户数据目录下的 logs\温控策略模拟报告.txt
     /// </summary>
     public static class TempSimulator
     {
@@ -199,7 +199,7 @@ namespace MiPurifierNext
         {
             AppConfig baseCfg = new AppConfig(configPath);
             StringBuilder sb = new StringBuilder();
-            sb.AppendLine("======== 净控开源版 温控策略离线仿真与自检报告 ========");
+            sb.AppendLine("======== 净控 温控策略离线仿真与自检报告 ========");
             sb.AppendLine("生成时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             sb.AppendLine("说明：纯数学模型运行，未连接净化器、未读写设备、未修改 config.json；固定随机种子保证三组策略受相同噪声。");
             sb.AppendLine();

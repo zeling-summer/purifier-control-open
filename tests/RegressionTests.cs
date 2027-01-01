@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -28,11 +29,13 @@ namespace MiPurifierNext.Tests
             Run("tray icon presentation", TestTrayIconPresentation);
             Run("ui compact state and theme", TestUiCompactStateAndTheme);
             Run("ui compact level slider", TestUiCompactLevelSlider);
-            Run("ui compact form shell", TestUiCompactFormShell);
+            Run("ui compact form shell", TestUiCompactFormShell);            Run("ui compact responsive layout", TestUiCompactResponsiveLayout);
+
             Run("ui compact game views", TestUiCompactGameViews);
             Run("ui compact process picker", TestUiCompactProcessPicker);
             Run("ui text contrast", TestUiTextContrast);
             Run("ui popup placement", TestUiPopupPlacement);
+            Run("unicode shortcut link", TestUnicodeShortcutLink);
             Run("config concurrent access", TestConfigConcurrency);
             Run("config reload and recovery", TestConfigReloadAndRecovery);
             Run("app data path resolution", TestAppPathResolution);
@@ -41,6 +44,9 @@ namespace MiPurifierNext.Tests
             Run("connection wizard inline validation", TestConnectionWizardInlineValidation);
             Run("lan discovery reply parsing", TestLanDiscoveryReplyParsing);
             Run("lan discovery loopback candidate", TestLanDiscoveryLoopbackCandidate);
+            Run("lan discovery retries lost packet", TestLanDiscoveryRetriesLostPacket);
+            Run("lan discovery broadcast targets", TestLanDiscoveryBroadcastTargets);
+            Run("lan discovery multiple targets", TestLanDiscoveryMultipleTargets);
             Run("wizard applies discovery candidates", TestWizardDiscoverySelection);
             Run("controller rediscovery updates encrypted address", TestControllerRediscoveryUpdatesAddress);
             Run("compact connection state and settings entry", TestCompactConnectionStateAndSettingsEntry);
@@ -53,6 +59,7 @@ namespace MiPurifierNext.Tests
             Run("game detector rules", TestGameDetectorRules);
             Run("controller game hot level", TestControllerGameHotLevel);
             Run("temp2 game cooldown timestamp", TestTemp2GameCooldown);
+            Run("custom temperature curve", TestCustomTempCurve);
             Run("controller queued commands", TestControllerCommands);
             Run("manual command executes on control path", TestManualCommandExecution);
             Run("sensor helper terminates a hung child", TestHungChildTimeout);
@@ -63,6 +70,8 @@ namespace MiPurifierNext.Tests
             Run("miIO rejects empty ACK for get_prop", delegate { TestMiIo("empty", delegate(MiIoClient c) { bool failed = false; try { c.GetProp(new[] { "power" }); } catch (IOException) { failed = true; } Check(failed, "get_prop requires a result array"); }); });
             Run("miIO retires socket after timeout", delegate { TestMiIo("delayed", delegate(MiIoClient c) { bool failed = false; try { c.GetProp(new[] { "power" }); } catch { failed = true; } Check(failed, "first call times out"); Check(c.GetProp(new[] { "power" })["power"].ToString() == "on", "second call gets a fresh response"); }); });
             Run("miIO retires socket after malformed packet", delegate { TestMiIo("malformed", delegate(MiIoClient c) { bool failed = false; try { c.GetProp(new[] { "power" }); } catch { failed = true; } Check(failed, "first call fails"); Check(c.GetProp(new[] { "power" })["power"].ToString() == "on", "second call reconnects"); }); });
+            Run("miIO rejects wrong device id and stale replies", TestMiIoRejectsWrongDidAndStaleReplies);
+            Run("miIO random initial transaction id", TestMiIoRandomMessageId);
             Run("controller status cache refresh", TestControllerStatusCacheRefresh);
             Run("two-state without temperature basis", TestTwoStateWithoutTemperatureBasis);
             Run("manual reset deferred to control thread", TestManualResetDeferredToControlThread);
@@ -76,10 +85,47 @@ namespace MiPurifierNext.Tests
             Run("controller reload syncs session watch", TestControllerReloadSyncsSessionWatch);
             Run("miIO error response advances stamp", TestMiIoErrorResponseAdvancesStamp);
             Run("power-off fast validates ack", TestPowerOffFastValidatesAck);
-            Run("gcu fan bridge split packets", TestGcuFanBridgeSplitPackets);
-            Run("gcu fan bridge multi-byte length", TestGcuFanBridgeMultiByteLength);
+
             Run("rediscover skipped without known device id", TestRediscoverSkippedWithoutKnownDeviceId);
+            Run("session watch only powers off after confirmed ending", TestSessionWatchConfirmedEndingOnly);
+            Run("device write gate serializes shutdown power-off", TestDeviceWriteGateSerializesShutdownPowerOff);
+            Run("controller device write respects shutdown fence", TestControllerWriteRespectsShutdownFence);
+            Run("wizard failure focus and hide hint copy", TestWizardFailureFocusAndCopy);
+            Run("user facing copy avoids jargon and unreal controls", TestUserFacingCopyFixes);
+            Run("snapshot exposes monotonic status age", TestSnapshotExposesMonotonicStatusAge);
+            Run("theme switch reapplies tone colors without a state change", TestThemeSwitchReappliesToneColors);
+            Run("unchanged running games keep the cached list", TestRunningGamesUpdateIsStable);
+            Run("config try commit is transactional", TestConfigTryCommitIsTransactional);
+            Run("log keep days applies on reload", TestLogKeepDaysAppliesOnReload);
+            Run("settings status resets after further edits", TestSettingsStatusResetsAfterEdit);
+            Run("main window exposes state accessibility summary", TestMainWindowAccessibilitySummary);
+            Run("confirm and details dialogs expose their content", TestConfirmAndDetailsAccessibility);
+            Run("game subviews keep state on dismiss and escape", TestGameSubviewsKeepStateOnDismissAndEscape);
+            Run("show main keeps game subview", TestShowMainKeepsGameSubview);
+            Run("curve chart keyboard selects points", TestCurveChartKeyboardSelectsPoints);
+            Run("compact form skips unchanged state updates", TestCompactFormSkipsUnchangedState);
+            Run("theme lookups are cached until invalidated", TestThemeLookupsAreCached);
+            Run("installed fonts are enumerated once", TestFontFamiliesEnumeratedOnce);
+            Run("form dispose releases the rounded region", TestFormDisposeReleasesRegion);
+            Run("compact state exposes structured fields", TestCompactStateStructuredFields);
+            Run("game detector scan does not block snapshot readers", TestGameDetectorScanDoesNotBlockSnapshot);
+            Run("sensor probes back off after failures and fallback success", TestSensorProbeBackoff);
+            Run("log redaction covers redirected user paths", TestAppLogRedactionCoversRedirectedPaths);
+            Run("config save refusal omits the full path", TestConfigSaveErrorOmitsFullPath);
+            Run("abandoned single instance mutex counts as owned", TestAbandonedMutexIsTreatedAsOwned);
+            Run("released single instance mutex allows a new owner", TestReleaseMutexAllowsNewOwner);
+            Run("controller deadlines use monotonic clock", TestControllerUsesMonotonicDeadlines);
+            Run("monotonic deadlines follow injected clock", TestMonotonicDeadlinesFollowInjectedClock);
+            Run("config numeric values reject NaN and overflow", TestConfigNumericValueValidation);
+            Run("custom curve rejects non-finite points", TestCustomCurveRejectsNonFinite);
+            Run("huge sample interval does not kill control loop", TestHugeSampleIntervalDoesNotKillControlLoop);
+            Run("hidden refresh reloads transiently unreadable config", TestHiddenRefreshReloadsTransientConfig);
+            Run("controller stop timeout keeps a single control loop", TestControllerStopTimeoutSingleLoop);
+            Run("controller commands wake the control loop", TestControllerCommandsWakeLoop);
             Run("ui compact tray menu", TestUiCompactTrayMenu);
+            Run("update check version compare and release parse", TestUpdateCheckParsing);
+            Run("auto update check counts down once", TestAutoUpdateCheckSchedule);
+            Run("settings form exposes update check button", TestSettingsUpdateCheckButton);
             Console.WriteLine("RESULT passed=" + _passed + " failed=" + _failed);
             return _failed == 0 ? 0 : 1;
         }
@@ -104,6 +150,18 @@ namespace MiPurifierNext.Tests
             throw new Exception("assertion failed: " + what);
         }
 
+        private static bool ContainsBytes(byte[] haystack, byte[] needle)
+        {
+            if (haystack == null || needle == null || needle.Length == 0 || haystack.Length < needle.Length) return false;
+            for (int i = 0; i <= haystack.Length - needle.Length; i++)
+            {
+                int j = 0;
+                while (j < needle.Length && haystack[i + j] == needle[j]) j++;
+                if (j == needle.Length) return true;
+            }
+            return false;
+        }
+
         private static string TempFile(string name)
         {
             string dir = Path.Combine(Path.GetTempPath(), "MiPurifierNextTests-" + Guid.NewGuid().ToString("N"));
@@ -111,6 +169,29 @@ namespace MiPurifierNext.Tests
             return Path.Combine(dir, name);
         }
 
+        private static void TestUnicodeShortcutLink()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "PurifierControlOpenShortcut-" + Guid.NewGuid().ToString("N") + "-中文目录");
+            Directory.CreateDirectory(dir);
+            string lnk = Path.Combine(dir, "启动 快捷方式.lnk");
+            try
+            {
+                AppUi.CreateShortcutLink(lnk, "-Hidden", "净控 开机自启");
+                Check(File.Exists(lnk), "unicode shortcut link is created");
+                byte[] shortcutBytes = File.ReadAllBytes(lnk);
+                Check(ContainsBytes(shortcutBytes, Encoding.Unicode.GetBytes(Program.AppUserModelId)), "unicode shortcut keeps AppUserModelID");
+                Check(Directory.GetFiles(dir, "*.tmp.lnk").Length == 0, "unicode shortcut leaves no temporary files");
+                Check(UiNative.ReadShortcutAppUserModelId(lnk) == Program.AppUserModelId, "shortcut AppUserModelID can be read back");
+                Check(AppUi.IsOurShortcut(lnk), "our shortcut is recognised by AppUserModelID");
+                string other = Path.Combine(dir, "别的程序.lnk");
+                UiNative.CreateShortcut(other, Path.Combine(Environment.SystemDirectory, "notepad.exe"), "", "", "other", null, 0, "MiPurifierLink.Next.Desktop.1.7.6");
+                Check(!AppUi.IsOurShortcut(other), "same-name shortcut from another app is not treated as ours");
+            }
+            finally
+            {
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        }
         private static void TestUiViewRules()
         {
             Font regular = UiTheme.Font(12f, FontStyle.Regular);
@@ -141,12 +222,12 @@ namespace MiPurifierNext.Tests
             s.LastStatus = new Dictionary<string, object>();
             s.LastStatus["power"] = "on"; s.LastStatus["filter1_life"] = 82; s.LastStatus["f1_hour"] = 3500; s.LastStatus["aqi"] = 18; s.LastStatus["humidity"] = 45;
             s.LastStatus["temp_dec"] = "246"; s.LastStatus["mode"] = "silent"; s.LastStatus["favorite_level"] = 4;
-            s.LastStatus["motor1_speed"] = "352"; s.LastStatusTime = DateTime.Now;
+            s.LastStatus["motor1_speed"] = "352"; s.StatusAgeSeconds = 0;
             UiDataInput data = new UiDataInput();
-            data.StrategyText = "两态温控"; data.HighThresholdText = "68°C"; data.LowThresholdText = "64°C"; data.FanLinkText = "30%";
+            data.StrategyText = "两态温控"; data.HighThresholdText = "68°C"; data.LowThresholdText = "64°C";
             v = UiViewRules.Build(s, now, data, true);
             Check(v.ControlText == "自动温控中" && v.ControlDetailText == "正在自动调节", "run control summary");
-            Check(v.StrategyText == "两态温控" && v.FanLinkText == "30%", "run strategy and fan link");
+            Check(v.StrategyText == "两态温控", "run strategy text");
             Check(v.SlowValueText == "63.4°C" && v.CpuTempText == "72.0°C" && v.GpuTempText == "65.0°C", "run temperatures");
             Check(v.CpuLoadText == "32%" && v.GpuLoadText == "18%", "run loads");
             Check(v.HighThresholdText == "68°C" && v.LowThresholdText == "64°C", "thresholds");
@@ -193,20 +274,20 @@ namespace MiPurifierNext.Tests
             s.GameActive = false; s.GameName = null;
             v = UiViewRules.Build(s, now, data, true);
             Check(!v.GameActive && v.GameNameText.Length == 0, "inactive game fields clear for compact banner");
-            s.LastStatusTime = DateTime.MinValue;
+            s.StatusAgeSeconds = -1;
             v = UiViewRules.Build(s, now, data, true);
             Check(v.SyncText == "未同步", "sync text before first status");
-            s.LastStatusTime = now.AddSeconds(-20);
+            s.StatusAgeSeconds = 20;
             v = UiViewRules.Build(s, now, data, true);
             Check(v.SyncText == "刚刚", "sync text under a minute");
-            s.LastStatusTime = now.AddMinutes(-5);
+            s.StatusAgeSeconds = 300;
             v = UiViewRules.Build(s, now, data, true);
             Check(v.SyncText == "5 分钟前", "sync text minutes");
-            s.LastStatusTime = now.AddHours(-3);
+            s.StatusAgeSeconds = 10800;
             v = UiViewRules.Build(s, now, data, true);
             Check(v.SyncText == "3 小时前", "sync text hours");
             UiMainView aged = v;
-            s.LastStatusTime = now.AddSeconds(-10);
+            s.StatusAgeSeconds = 10;
             UiMainView fresh = UiViewRules.Build(s, now, data, true);
             Check(!fresh.OverviewSameAs(aged) && !fresh.DeviceSameAs(aged), "sync text participates in page change detection");
             Check(fresh.RunSameAs(aged), "sync text does not invalidate the run page");
@@ -214,7 +295,7 @@ namespace MiPurifierNext.Tests
             s.SlowTemp = 69.2; s.CpuTemp = 72.0; s.GpuTemp = 54.0;
             s.LastStatus = new Dictionary<string, object>();
             s.LastStatus["mode"] = "favorite"; s.LastStatus["favorite_level"] = 4;
-            s.LastStatus["motor1_speed"] = "352"; s.LastStatusTime = DateTime.Now; s.LastStatus["power"] = "on";
+            s.LastStatus["motor1_speed"] = "352"; s.StatusAgeSeconds = 0; s.LastStatus["power"] = "on";
             s.LastStatus["temp_dec"] = "283"; s.LastStatus["humidity"] = "71";
             v = UiViewRules.Build(s, now, data, true);
             Check(v.ModeSummaryText == "4 档 · 约 352 rpm · 14.5㎡", "mode summary joins gear, rpm and area");
@@ -234,7 +315,7 @@ namespace MiPurifierNext.Tests
             s.SlowTemp = 24.4;
             s.LastStatus = new Dictionary<string, object>();
             s.LastStatus["power"] = "on";
-            s.LastStatus["mode"] = "silent"; s.LastStatusTime = DateTime.Now;
+            s.LastStatus["mode"] = "silent"; s.StatusAgeSeconds = 0;
 
             UiTrayPresentation p = UiViewRules.BuildTrayPresentation(s);
             Check(!p.UseDefaultIcon && p.Temperature == 24 && p.Mode == UiPurifierMode.Sleep, "tray icon uses rounded CPU slow median and sleep mode");
@@ -279,7 +360,7 @@ namespace MiPurifierNext.Tests
             p = UiViewRules.BuildTrayPresentation(s);
             Check(p.UseDefaultIcon && p.Tooltip == "等待状态", "unknown mode falls back to default icon and waiting tooltip");
             s.LastStatus["mode"] = "auto";
-            s.LastStatusTime = DateTime.Now.AddSeconds(-(UiViewRules.StatusFreshSeconds + 5));
+            s.StatusAgeSeconds = UiViewRules.StatusFreshSeconds + 5;
             p = UiViewRules.BuildTrayPresentation(s);
             Check(!p.UseDefaultIcon && p.Dimmed && p.Tooltip == "等待状态", "stale tray status dims the temperature icon");
 
@@ -377,14 +458,15 @@ namespace MiPurifierNext.Tests
         {
             UiCompactPalette light = UiCompactPalette.Light;
             UiCompactPalette dark = UiCompactPalette.Dark;
-            Check(light.Background.ToArgb() == Color.FromArgb(0xF7, 0xF6, 0xF2).ToArgb(), "compact light background color");
-            Check(light.Text.ToArgb() == Color.FromArgb(0x22, 0x23, 0x24).ToArgb(), "compact light text color");
-            Check(light.Muted.ToArgb() == Color.FromArgb(0x5F, 0x61, 0x65).ToArgb(), "compact light muted color");
-            Check(light.Line.ToArgb() == Color.FromArgb(0xE2, 0xE0, 0xDA).ToArgb(), "compact light line color");
-            Check(dark.Background.ToArgb() == Color.FromArgb(0x18, 0x18, 0x17).ToArgb(), "compact dark background color");
-            Check(dark.Text.ToArgb() == Color.FromArgb(0xEA, 0xE8, 0xE2).ToArgb(), "compact dark text color");
-            Check(dark.Muted.ToArgb() == Color.FromArgb(0xA8, 0xA6, 0x9F).ToArgb(), "compact dark muted color");
-            Check(dark.Line.ToArgb() == Color.FromArgb(0x2D, 0x2D, 0x2B).ToArgb(), "compact dark line color");
+            Check(light.Background.ToArgb() == Color.FromArgb(0xFB, 0xFD, 0xFF).ToArgb(), "compact light background color");
+            Check(light.Text.ToArgb() == Color.FromArgb(0x15, 0x22, 0x2B).ToArgb(), "compact light text color");
+            Check(light.Muted.ToArgb() == Color.FromArgb(0x5C, 0x6F, 0x7A).ToArgb(), "compact light muted color");
+            Check(light.Line.ToArgb() == Color.FromArgb(0xE2, 0xE5, 0xE8).ToArgb(), "compact light line color");
+            Check(light.Accent.ToArgb() == Color.FromArgb(0x0D, 0x94, 0x88).ToArgb(), "compact light accent color");
+            Check(dark.Background.ToArgb() == Color.FromArgb(0x13, 0x19, 0x1F).ToArgb(), "compact dark background color");
+            Check(dark.Text.ToArgb() == Color.FromArgb(0xEA, 0xF2, 0xF5).ToArgb(), "compact dark text color");
+            Check(dark.Muted.ToArgb() == Color.FromArgb(0x8F, 0xA3, 0xAE).ToArgb(), "compact dark muted color");
+            Check(dark.Line.ToArgb() == Color.FromArgb(0x2B, 0x30, 0x35).ToArgb(), "compact dark line color");
 
             DateTime now = new DateTime(2026, 12, 30, 12, 0, 0);
             ControllerSnapshot s = new ControllerSnapshot();
@@ -398,14 +480,19 @@ namespace MiPurifierNext.Tests
             s.LastStatus["aqi"] = 18;
             s.LastStatus["temp_dec"] = "246";
             s.LastStatus["humidity"] = "45";
-            s.LastStatus["filter1_life"] = 82; s.LastStatusTime = now;
+            s.LastStatus["filter1_life"] = 82; s.StatusAgeSeconds = 0;
             UiCompactState state = UiCompactState.Build(s, now);
             Check(state.Online && state.PowerKnown && state.PowerOn, "compact state reflects online power");
             Check(state.TempValue == "63°" && state.TempLabel == "CPU 温度", "compact state maps CPU temperature as the big number");
             Check(state.BottomLine == "PM2.5 18 优 · 24.6°C · 45% · 滤芯 82%", "compact state maps PM2.5, room, humidity and filter in the bottom summary");
+            Check(state.ControlText == "自动温控中" && state.ControlDetail == "正在自动调节", "compact state exposes control state and detail");
+            Check(state.PowerText == "关电源" && state.LevelSummary == "自动调节" && string.IsNullOrEmpty(state.TempHint), "compact state exposes action label, level summary and empty temp hint when healthy");
+            Check(state.Pm25Text == "PM2.5 18 优" && state.RoomText == "室温 24.6°C" && state.HumidityText == "湿度 45%" && state.FilterText == "滤芯 82%", "compact state maps labelled secondary readings");
+            Check(state.RingFraction > 0.05 && state.RingFraction <= 1.0, "compact state exposes ring fraction for online control");
             s.LastStatus["f1_hour"] = 3500;
             state = UiCompactState.Build(s, now);
             Check(state.BottomLine == "PM2.5 18 优 · 24.6°C · 45% · 滤芯 82%（119天）", "compact bottom line appends filter remaining days in parentheses");
+            Check(state.FilterText == "滤芯 82%（119天）", "compact filter text keeps remaining days for the tooltip");
             s.LastStatus["f1_hour"] = null;
             Check(state.Mode == UiPurifierMode.Auto && state.Level == 9, "compact state maps mode and level");
             Check(state.ControlsEnabled && state.PowerEnabled && !state.Dimmed, "compact state enables controls when online and on");
@@ -437,11 +524,37 @@ namespace MiPurifierNext.Tests
             s.ManualOverride = true;
             s.ManualPending = true;
             state = UiCompactState.Build(s, now);
-            Check(state.ManualOverride && state.ManualText.Contains("恢复"), "compact state exposes manual restore entry");
+            Check(state.ManualOverride && state.ManualText == "恢复中…", "compact state exposes pending manual restore entry");
+            s.ManualPending = false;
+            state = UiCompactState.Build(s, now);
+            Check(state.ManualText == "恢复自动" && state.ControlText == "手动控制中" && state.ControlDetail == "自动温控已暂停", "compact state exposes active manual control and restore action");
+
+            s.ManualOverride = false;
+            s.IsPaused = true;
+            s.HoldUntil = now.AddMinutes(25);
+            state = UiCompactState.Build(s, now);
+            Check(state.ControlText == "已暂停" && state.ControlDetail == "剩余 25 分钟后恢复", "compact state exposes pause state and automatic resume");
+            s.IsPaused = false;
+            s.HoldUntil = DateTime.MinValue;
+            s.IsBoosting = true;
+            s.BoostUntil = now.AddMinutes(10);
+            state = UiCompactState.Build(s, now);
+            Check(state.ControlText == "强风助推中" && state.ControlDetail == "剩余 10 分钟后结束", "compact state exposes boost state and automatic end");
+            s.IsBoosting = false;
+            s.BoostUntil = DateTime.MinValue;
+            s.GameActive = true;
+            s.GameName = "Test Game";
+            state = UiCompactState.Build(s, now);
+            Check(state.ControlText == "游戏锁" && state.ControlDetail == "Test Game", "compact state exposes game lock");
+            s.GameActive = false;
+            s.GameName = null;
 
             s.Online = false;
             state = UiCompactState.Build(s, now);
             Check(state.StatusText == "离线 · 重连" && state.ReconnectClickable && state.Dimmed && !state.ControlsEnabled, "compact state offline fallback");
+            Check(state.RingFraction == 0.0, "compact ring shows no fill when offline");
+            Check(state.ControlText == "设备离线" && state.ControlDetail == "正在重试连接" && state.TempHint == "设备离线", "compact state explains offline control and temperature");
+            Check(state.PowerText == "电源" && state.LevelSummary == "不可调节", "compact state disables power and level labels while offline");
 
             s.Online = true;
             s.ManualOverride = false;
@@ -450,19 +563,22 @@ namespace MiPurifierNext.Tests
             state = UiCompactState.Build(s, now);
             Check(state.PowerKnown && !state.PowerOn && state.PowerEnabled && !state.ControlsEnabled && state.Dimmed, "compact state power off disables modes but allows power button");
             Check(state.StatusText == "已关闭" && state.TempValue == "--" && state.BottomLine == "PM2.5 -- · -- · -- · 滤芯 --", "compact state power off shows closed and placeholders");
+            Check(state.ControlText == "设备已关闭" && state.ControlDetail == "电源已关闭，自动控制暂停" && state.TempHint == "电源已关闭", "compact state explains power-off control and temperature");
+            Check(state.PowerText == "开电源", "compact state labels the power-on action");
 
             s.LastStatus["power"] = "on";
-            s.LastStatusTime = now.AddSeconds(-(UiViewRules.StatusFreshSeconds + 5));
+            s.StatusAgeSeconds = UiViewRules.StatusFreshSeconds + 5;
             state = UiCompactState.Build(s, now);
             Check(state.Dimmed && !state.ControlsEnabled && state.TempValue == "--" && state.BottomLine == "PM2.5 -- · -- · -- · 滤芯 --", "compact state stale data falls back to placeholders");
 
-            s.LastStatusTime = DateTime.MinValue;
+            s.StatusAgeSeconds = -1;
             state = UiCompactState.Build(s, now);
             Check(!state.Dimmed && state.ControlsEnabled && state.TempValue != "--", "compact state keeps last status as placeholder while a command invalidates the cache");
 
             s.LastStatus = null;
             state = UiCompactState.Build(s, now);
             Check(state.TempValue == "--" && state.BottomLine == "PM2.5 -- · -- · -- · 滤芯 --", "compact state missing data fallbacks");
+            Check(state.ControlText == "等待设备状态" && state.TempHint == "正在等待读数", "compact state explains missing device status");
 
             Rectangle work = new Rectangle(0, 0, 1920, 1040);
             Point placed = UiCompactPlacement.BottomRight(work, new Size(300, 168), 8);
@@ -503,7 +619,8 @@ namespace MiPurifierNext.Tests
 
         private static void TestUiCompactFormShell()
         {
-            Check(UiCompactForm.LogicalWidth == 300 && UiCompactForm.LogicalHeight == 168, "compact form logical size");
+            Check(UiCompactForm.LogicalWidth == 300 && UiCompactForm.LogicalHeight == 300,
+                "compact form logical size");
             using (UiCompactForm form = new UiCompactForm())
             {
                 UiCompactState state = new UiCompactState();
@@ -511,28 +628,44 @@ namespace MiPurifierNext.Tests
                 state.ControlsEnabled = true; state.PowerEnabled = true;
                 state.Mode = UiPurifierMode.Favorite; state.Level = 11;
                 state.StatusText = "在线"; state.TempValue = "45°"; state.TempLabel = "CPU 温度";
+                state.ControlText = "自动温控中"; state.ControlDetail = "正在自动调节";
+                state.PowerText = "关电源"; state.LevelSummary = "11 / 17 档";
                 state.BottomLine = "PM2.5 12 优 · 24°C · 48% · 滤芯 76%";
                 form.UpdateState(state);
                 Check(form.FavoriteButton.Selected && !form.SleepButton.Selected && !form.AutoButton.Selected, "compact form binds mode selection");
+                Check(form.SleepButton.Text == "睡眠" && form.FavoriteButton.Text == "最爱" && form.AutoButton.Text == "自动", "compact mode buttons have visible Chinese labels");
+                Check(form.PowerButton.Text == "关电源" && form.PowerButton.AccessibleName == "关闭净化器电源", "compact power action has visible and accessible text");
                 Check(form.LevelSlider.Value == 11 && form.LevelSlider.Enabled && form.LevelSlider.Dimmed && form.LevelSlider.ValueVisible, "compact form dims the slider in auto control but keeps it adjustable");
-                state.ManualOverride = true;
+                state.ManualOverride = true; state.ManualText = "恢复自动"; state.ControlText = "手动控制中"; state.ControlDetail = "自动温控已暂停";
                 form.UpdateState(state);
                 Check(form.LevelSlider.Value == 11 && form.LevelSlider.Enabled && !form.LevelSlider.Dimmed, "compact form lights the slider after switching to manual control");
                 Check(form.SleepButton.Enabled && form.FavoriteButton.Enabled && form.AutoButton.Enabled, "compact form enables mode buttons when online");
+                Check(form.ManualButton.Text == "恢复自动" && form.ManualButton.AccessibleName == "恢复自动温控", "compact form exposes manual restore action");
                 Check(form.View == UiCompactView.Control, "compact form starts in control view");
                 form.LayoutControls();
-                Check(form.LevelSlider.Left == 0 && form.LevelSlider.Width == form.Width, "compact slider spans the full compact window width");
-                Check(form.LevelSlider.Top + form.LevelSlider.Height <= 146, "compact slider stays above the bottom summary line");
-                Check(form.SleepButton.Left == 103 && form.SleepButton.Top == 84 && form.FavoriteButton.Left == 137 && form.AutoButton.Left == 171, "compact mode buttons are centered below the temperature caption");
+                Check(form.LevelSlider.Left == 44 && form.LevelSlider.Width == 194, "compact slider sits between the level label and readout");
+                Check(form.LevelSlider.Top == 202 && form.LevelSlider.Height == 26, "compact slider sits below the mode row");
+                Check(form.SleepButton.Left == 12 && form.SleepButton.Top == 168 && form.FavoriteButton.Left == 104 && form.AutoButton.Left == 196, "compact mode buttons align in a three-column row");
+                Check(form.PowerButton.Top == 10 && form.PowerButton.Right <= 300, "compact power action fits in the header");
+                Check(form.GamesButton.Text == "游戏规则" && form.GamesButton.AccessibleName == "游戏规则", "compact game entry has visible and accessible text");
+                Check(form.SettingsButton.Text == "连接与设置" && form.SettingsButton.AccessibleName == "连接与设置", "compact settings entry has visible and accessible text");
+                Check(form.GamesButton.Top > form.LevelSlider.Bottom && form.SettingsButton.Top > form.LevelSlider.Bottom, "secondary entries sit below primary controls");
+                Check(form.ManualButton.Top >= 100 && form.ManualButton.Bottom <= 150, "manual restore action stays inside the ring");
+                Check(form.StatusButton.TabIndex == 0 && form.PowerButton.TabIndex == 1 && form.ManualButton.TabIndex == 2 &&
+                      form.SleepButton.TabIndex == 3 && form.FavoriteButton.TabIndex == 4 && form.AutoButton.TabIndex == 5 &&
+                      form.LevelSlider.TabIndex == 6 && form.GamesButton.TabIndex == 7 && form.SettingsButton.TabIndex == 8,
+                    "compact tab order follows visual hierarchy");
 
                 UiCompactState offState = new UiCompactState();
                 offState.StatusText = "离线 · 重连";
                 form.UpdateState(offState);
                 Check(!form.SleepButton.Enabled && !form.FavoriteButton.Enabled && !form.AutoButton.Enabled && !form.LevelSlider.Enabled, "compact form disables device controls offline");
+                Check(form.PowerButton.Text == "电源" && !form.PowerButton.Enabled, "compact form disables power action when status is unknown");
                 form.UpdateState(state);
 
                 form.ShowGameListView();
                 Check(form.IsGameListView && form.View == UiCompactView.GameList, "compact form switches to game list in place");
+                Check(form.ClientSize.Height == UiCompactForm.LogicalHeight, "game list keeps the main window height");
                 List<GameRule> rules = new List<GameRule>();
                 rules.Add(GameRuleCodec.CreateRule("cs2.exe", "CS2", true, 6));
                 rules.Add(GameRuleCodec.CreateRule("eldenring.exe", "Elden Ring", false, 5));
@@ -543,12 +676,63 @@ namespace MiPurifierNext.Tests
                     Check(bmp.Width == form.Width && bmp.Height == form.Height, "compact game list renders offscreen");
                 }
                 form.ShowControlView();
-                Check(form.View == UiCompactView.Control && !form.IsGameListView, "compact form returns to control view");
+                Check(form.View == UiCompactView.Control && !form.IsGameListView && form.ClientSize.Height == UiCompactForm.LogicalHeight, "compact form returns to control view with the same height");
 
                 int hides = 0;
                 form.HideRequested += delegate { hides++; };
                 form.Dismiss();
                 Check(hides == 1 && !form.Visible, "compact form dismiss raises hide request and hides");
+            }
+        }
+        private static void TestUiCompactResponsiveLayout()
+        {
+            float oldScale = UiCompactDraw.ScaleOverride;
+            DateTime now = new DateTime(2026, 12, 31, 12, 0, 0);
+            try
+            {
+                foreach (float scale in new float[] { 1f, 1.25f, 1.5f })
+                {
+                    foreach (bool light in new bool[] { true, false })
+                    {
+                        UiCompactDraw.ScaleOverride = scale;
+                        ControllerSnapshot s = new ControllerSnapshot();
+                        s.Online = true; s.SlowTemp = 62.4;
+                        s.LastStatus = new Dictionary<string, object>();
+                        s.LastStatus["power"] = "on"; s.LastStatus["mode"] = "auto";
+                        s.LastStatus["favorite_level"] = 8; s.LastStatus["aqi"] = 18;
+                        s.LastStatus["temp_dec"] = "246"; s.LastStatus["humidity"] = 45;
+                        s.LastStatus["filter1_life"] = 82; s.StatusAgeSeconds = 0;
+                        using (UiCompactForm form = new UiCompactForm())
+                        {
+                            form.SetThemeOverride(light);
+                            form.UpdateState(UiCompactState.Build(s, now));
+                            form.StartPosition = FormStartPosition.Manual;
+                            form.Location = new Point(-32000, -32000);
+                            form.ShowInTaskbar = false;
+                            form.Show();
+                            Application.DoEvents();
+                            Check(form.Width == (int)Math.Round(UiCompactForm.LogicalWidth * scale) &&
+                                  form.Height == (int)Math.Round(UiCompactForm.LogicalHeight * scale),
+                                "compact window scales for DPI " + scale);
+                            foreach (Control control in new Control[] { form.PowerButton, form.StatusButton, form.SleepButton,
+                                form.FavoriteButton, form.AutoButton, form.LevelSlider, form.ManualButton, form.GamesButton, form.SettingsButton })
+                            {
+                                Check(control.Left >= 0 && control.Top >= 0 && control.Right <= form.ClientSize.Width && control.Bottom <= form.ClientSize.Height,
+                                    "compact control stays inside client area at DPI " + scale + ": " + control.AccessibleName);
+                            }
+                            using (Bitmap bmp = new Bitmap(form.Width, form.Height))
+                            {
+                                form.DrawToBitmap(bmp, new Rectangle(0, 0, form.Width, form.Height));
+                                Check(bmp.GetPixel(form.Width / 2, form.Height - 2).A == 255, "compact surface renders at DPI " + scale);
+                            }
+                            form.Hide();
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                UiCompactDraw.ScaleOverride = oldScale;
             }
         }
         private static List<GameRule> CloneRules(IList<GameRule> rules)
@@ -566,7 +750,8 @@ namespace MiPurifierNext.Tests
                 menu.SetAutostart(true);
                 Check(menu.AutostartButton.Text.Contains("开"), "autostart menu shows enabled state");
                 menu.SetAutostart(false);
-                Check(menu.AutostartButton.Text.Contains("关"), "autostart menu shows disabled state");
+                Check(menu.AutostartButton.Text.Contains("开") && menu.AutostartButton.RightText.Contains("关"), "autostart menu shows disabled state");
+                Check(menu.AutostartButton.Text == "开机自启" && menu.AutostartButton.RightText == "已关闭", "autostart menu splits label and state text");
                 menu.LayoutControls();
                 Check(menu.SettingsButton.Top == 71 && menu.SettingsButton.Height == 32 && menu.ClientSize.Height == 177, "settings menu fits the five-item tray layout");
                 foreach (Control control in menu.Controls) Check((control.Text ?? "").IndexOf("日志", StringComparison.Ordinal) < 0, "compact tray menu has no log entry");
@@ -615,6 +800,7 @@ namespace MiPurifierNext.Tests
 
                 form.ShowAddGameView();
                 Check(form.View == UiCompactView.AddGame && !form.ProcessBox.ReadOnly, "add view opens editable process field");
+                Check(form.ClientSize.Height == UiCompactForm.LogicalHeight, "add game view keeps the main window height");
                 form.ProcessBox.Text = " hearthstone.exe ";
                 form.DisplayBox.Text = "炉石传说";
                 form.EditLevelSlider.Value = 6;
@@ -645,6 +831,7 @@ namespace MiPurifierNext.Tests
                 form.ShowGameListView();
                 form.ShowEditGameView(0);
                 Check(form.View == UiCompactView.EditGame && form.ProcessBox.ReadOnly && form.DisplayBox.Text == "CS2", "edit view prefills and locks process name");
+                Check(form.ClientSize.Height == UiCompactForm.LogicalHeight, "edit game view keeps the main window height");
                 form.DisplayBox.Text = "Counter-Strike 2";
                 form.EditLevelSlider.Value = 8;
                 form.SaveGameForm();
@@ -685,6 +872,19 @@ namespace MiPurifierNext.Tests
                 before = saves;
                 form.ToggleNoFocus();
                 Check(saves == before + 1 && !lastNoFocus && !form.NoFocusSwitch.Checked, "no-focus switch saves globally");
+            }
+            using (UiCompactForm tall = new UiCompactForm())
+            {
+                List<GameRule> many = new List<GameRule>();
+                for (int i = 0; i < 9; i++) many.Add(GameRuleCodec.CreateRule("game" + i + ".exe", "游戏" + i, true, i + 1));
+                tall.SetGameRules(many, new string[0]);
+                tall.ShowGameListView();
+                MethodInfo rowAt = typeof(UiCompactForm).GetMethod("RowAt", BindingFlags.Instance | BindingFlags.NonPublic);
+                Check(tall.ClientSize.Height == UiCompactForm.LogicalHeight, "tall game list keeps the main window height");
+                Check((int)rowAt.Invoke(tall, new object[] { new Point(150, 48 + 6 * 32 + 8) }) == 6,
+                    "game list hit-tests seven rows in the main-window-height view");
+                Check((int)rowAt.Invoke(tall, new object[] { new Point(150, 48 + 7 * 32 + 8) }) == -1,
+                    "game list hit-test ends above the footer");
             }
         }
         private static void TestUiCompactProcessPicker()
@@ -783,6 +983,20 @@ namespace MiPurifierNext.Tests
                 form.ShowPickProcessView();
                 Check(form.ProcessView.Count == 0, "empty process snapshot shows empty picker");
             }
+            using (UiCompactForm tall = new UiCompactForm())
+            {
+                List<UiProcessEntry> entries = new List<UiProcessEntry>();
+                for (int i = 0; i < 12; i++) entries.Add(new UiProcessEntry { Name = "p" + i, WorkingSet64 = 1000000 - i * 1000 });
+                tall.SetProcessSource(delegate { return entries; });
+                tall.ShowAddGameView();
+                tall.ShowPickProcessView();
+                MethodInfo rowAt = typeof(UiCompactForm).GetMethod("ProcessRowAt", BindingFlags.Instance | BindingFlags.NonPublic);
+                Check(tall.ClientSize.Height == UiCompactForm.LogicalHeight, "process picker keeps the main window height");
+                Check((int)rowAt.Invoke(tall, new object[] { new Point(150, 66 + 7 * 23 + 8) }) == 7,
+                    "process picker hit-tests eight rows in the main-window-height view");
+                Check((int)rowAt.Invoke(tall, new object[] { new Point(150, 66 + 8 * 23 + 8) }) == -1,
+                    "process picker hit-test ends above the footer");
+            }
         }
 
         private static void TestUiTextContrast()
@@ -826,6 +1040,28 @@ namespace MiPurifierNext.Tests
             Check(r.Top == 38, "tray menu flips below cursor near top edge");
             Point centered = UiViewRules.CenterIn(new Rectangle(200, 100, 800, 600), new Size(400, 300), work);
             Check(centered == new Point(400, 250), "dialog center follows owner bounds");
+            using (UiConfirmDialog confirm = new UiConfirmDialog("确认", "测试消息", true, false))
+            {
+                confirm.PrepareToShow(null);
+                Check(confirm.ClientSize.Width == 400 && confirm.ClientSize.Height == 200, "confirm dialog keeps its original proportions");
+            }
+            using (UiConfirmDialog exitConfirm = new UiConfirmDialog("退出确认", "测试消息", false, false))
+            {
+                exitConfirm.PrepareToShow(null);
+                Check(exitConfirm.CancelButton != null && ((Control)exitConfirm.CancelButton).Text == "取消", "non-danger confirm keeps Esc as cancel");
+            }
+            using (UiDetailsDialog details = new UiDetailsDialog(new UiMainView()))
+            {
+                details.PrepareToShow(null);
+                Check(details.ClientSize.Width == 300 && details.ClientSize.Height == 300, "details dialog matches the main window size");
+                Check(details.TopMost && !details.ShowInTaskbar, "details dialog is a top-most tray popup without a taskbar button");
+                details.ShowPopup(false);
+                Check(details.Visible, "details dialog shows near the tray without a modal owner");
+                Rectangle detailsWork = Screen.FromPoint(Cursor.Position).WorkingArea;
+                Check(details.Location == UiCompactPlacement.BottomRight(detailsWork, details.Size, 8),
+                    "details popup docks to the bottom-right corner like the main window");
+                details.Close();
+            }
         }
 
         private static void TestConfigReloadAndRecovery()
@@ -855,6 +1091,15 @@ namespace MiPurifierNext.Tests
                 Check(recovered.GetInt("n", 0) == 7, "corrupt config falls back to backup");
                 Check(!string.IsNullOrEmpty(recovered.LoadWarning), "fallback warning recorded");
                 Check(File.Exists(path + ".invalid"), "corrupt config backed up");
+
+                string fakeToken = "00112233445566778899aabbccddeeff";
+                File.WriteAllText(path, "{\"secret\":\"" + fakeToken + "\",\"broken\"", Encoding.UTF8);
+                File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(6));
+                Check(!cfg.ReloadIfChanged(out error) && !string.IsNullOrEmpty(error) && !error.Contains(fakeToken),
+                    "invalid reload error does not echo config text");
+                AppConfig invalidCfg = new AppConfig(path);
+                Check(invalidCfg.LoadWarning != null && !invalidCfg.LoadWarning.Contains(fakeToken),
+                    "invalid config load warning does not echo config text");
             }
             finally { try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { } }
         }
@@ -1031,11 +1276,81 @@ namespace MiPurifierNext.Tests
                 File.WriteAllText(path, "{\"control\":{\"strategy\":\"temp2\",\"gameCooldownSec\":10,\"sampleIntervalSec\":1}}", Encoding.UTF8);
                 PolicyEngine policy = new PolicyEngine();
                 policy.DecideTwoState(new AppConfig(path), 70, 70, 20, 10, "cs2.exe");
-                Check(policy.GameCooldownUntil > DateTime.Now.AddSeconds(5), "temp2 game lock publishes shared cooldown timestamp");
+                Check(policy.GameCooldownUntil > PolicyEngine.MonotonicSec() + 5, "temp2 game lock publishes shared cooldown timestamp");
             }
             finally { try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { } }
         }
-        private static void TestGameDetectorNormalization()
+        private static void TestCustomTempCurve()
+        {
+            string path = TempFile("config.json");
+            try
+            {
+                File.WriteAllText(path, "{}", Encoding.UTF8);
+                AppConfig cfg = new AppConfig(path);
+                TempCurvePoint[] defaults = TempCurve.Load(cfg);
+                Check(defaults.Length == 4 && defaults[0].TempC == 50 && defaults[0].Level == 1 &&
+                      defaults[3].TempC == 80 && defaults[3].Level == 8, "missing custom curve falls back to defaults");
+                Check(TempCurve.Evaluate(defaults, 40) == 1 && TempCurve.Evaluate(defaults, 50) == 1, "curve clamps below the lowest point");
+                Check(TempCurve.Evaluate(defaults, 59.9) == 1 && TempCurve.Evaluate(defaults, 60) == 2, "curve switches at the configured temperature");
+                Check(TempCurve.Evaluate(defaults, 75) == 4 && TempCurve.Evaluate(defaults, 95) == 8, "curve clamps above the highest point");
+
+                TempCurve.Write(cfg, new TempCurvePoint[] { new TempCurvePoint(45, 2), new TempCurvePoint(55, 5), new TempCurvePoint(65, 9) });
+                cfg.Save();
+                TempCurvePoint[] loaded = TempCurve.Load(new AppConfig(path));
+                Check(loaded.Length == 3 && loaded[0].TempC == 45 && loaded[1].Level == 5 && loaded[2].Level == 9,
+                    "custom curve round-trips through config");
+
+                string error;
+                Check(!TempCurve.Validate(new TempCurvePoint[] { new TempCurvePoint(60, 2), new TempCurvePoint(60, 3) }, out error) && error.Contains("从低到高"),
+                    "duplicate curve temperatures are rejected");
+                Check(!TempCurve.Validate(new TempCurvePoint[] { new TempCurvePoint(60, 2), new TempCurvePoint(50, 3) }, out error),
+                    "descending curve temperatures are rejected");
+
+                string curvePath = Path.Combine(Path.GetDirectoryName(path), "curve.json");
+                File.WriteAllText(curvePath, "{\"control\":{\"strategy\":\"custom\",\"sampleIntervalSec\":1,\"customConfirmSec\":0," +
+                    "\"customCurve\":[{\"temp\":50,\"level\":2},{\"temp\":70,\"level\":7}]}}", Encoding.UTF8);
+                AppConfig curveCfg = new AppConfig(curvePath);
+                PolicyEngine policy = new PolicyEngine();
+                PolicyDecision cold = policy.DecideCustomCurve(curveCfg, 45.0, null);
+                Check(cold.State == PurifierState.Hot && cold.TargetLevel == 2 && cold.Reason.Contains("→ 2 档"), "custom curve picks the level for cold cpu");
+                PolicyDecision hot = policy.DecideCustomCurve(curveCfg, 75.0, null);
+                Check(hot.TargetLevel == 7, "custom curve jumps to the higher level when temperature crosses a point");
+                PolicyDecision noTemp = policy.DecideCustomCurve(curveCfg, null, null);
+                Check(noTemp.TargetLevel < 0, "custom curve without cpu temperature keeps the previous decision");
+                PolicyDecision game = policy.DecideCustomCurve(curveCfg, 45.0, "cs2.exe");
+                Check(game.State == PurifierState.Hot && game.ForceNow && game.TargetLevel < 0, "custom curve still honors the game lock");
+
+                string slowPath = Path.Combine(Path.GetDirectoryName(path), "curve-slow.json");
+                File.WriteAllText(slowPath, "{\"control\":{\"sampleIntervalSec\":1,\"customConfirmSec\":5," +
+                    "\"customCurve\":[{\"temp\":50,\"level\":2},{\"temp\":70,\"level\":7}]}}", Encoding.UTF8);
+                AppConfig slowCfg = new AppConfig(slowPath);
+                PolicyEngine slow = new PolicyEngine();
+                Check(slow.DecideCustomCurve(slowCfg, 45.0, null).TargetLevel == 2, "custom curve initial level applies immediately");
+                int early = 0;
+                for (int i = 0; i < 4; i++) if (slow.DecideCustomCurve(slowCfg, 75.0, null).TargetLevel == 2) early++;
+                Check(early == 4, "custom curve holds the previous level during the confirmation window");
+                Check(slow.DecideCustomCurve(slowCfg, 75.0, null).TargetLevel == 7, "custom curve switches after the confirmation window");
+
+                using (CustomCurveForm dlg = new CustomCurveForm(defaults, UiCompactPalette.Light))
+                {
+                    Check(dlg.ClientSize.Width == 300 && dlg.ClientSize.Height == 300, "curve editor matches the main window size");
+                    Check(dlg.Chart != null && dlg.Chart.Points.Length == 4, "curve editor exposes four draggable curve points");
+                    dlg.Chart.MovePoint(1, 3, 62);
+                    Check(dlg.Chart.Points[1].Level == 3 && (int)dlg.Chart.Points[1].TempC == 62, "curve point moves to the dragged level and temperature");
+                    dlg.Chart.MovePoint(0, 5, 45);
+                    Check(dlg.Chart.Points[0].Level == 2, "curve point level is clamped between its neighbours");
+                    dlg.Chart.MovePoint(0, 1, 45);
+                    Check(dlg.Chart.Points[0].Level == 1 && (int)dlg.Chart.Points[0].TempC == 45, "curve point returns to a valid position");
+                    Check(dlg.Confirm() && dlg.Points[1].Level == 3, "curve editor accepts valid edits");
+                    Check(dlg.ReadoutLabel.Text.Contains("第 1 点") && dlg.ReadoutLabel.Text.Contains("45°C → 1 档"), "curve editor shows the selected point readout");
+                }
+
+                Controller ctl = new Controller(curveCfg);
+                Check(ctl.GetSnapshot().ActiveStrategy == "custom", "controller reports the custom strategy");
+                ctl.StopSilent();
+            }
+            finally { try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { } }
+        }        private static void TestGameDetectorNormalization()
         {
             string path = TempFile("config.json");
             try
@@ -1097,8 +1412,8 @@ namespace MiPurifierNext.Tests
             {
                 File.WriteAllText(path,
                     "{\"control\":{\"strategy\":\"temp2\",\"dryRun\":true,\"sampleIntervalSec\":1," +
-                    "\"manualHoldMinutes\":10,\"favoriteLevel\":4,\"lowLevel\":1,\"gameCooldownSec\":10," +
-                    "\"fanStaleSec\":20},\"games\":{\"processes\":[]}}", Encoding.UTF8);
+                    "\"manualHoldMinutes\":10,\"favoriteLevel\":4,\"lowLevel\":1,\"gameCooldownSec\":10}," +
+                    "\"games\":{\"processes\":[]}}", Encoding.UTF8);
                 Controller ctl = new Controller(new AppConfig(path));
                 MethodInfo apply = typeof(Controller).GetMethod("ApplyQueuedCommands",
                     BindingFlags.Instance | BindingFlags.NonPublic);
@@ -1142,7 +1457,7 @@ namespace MiPurifierNext.Tests
                 Check(restored.ManualOverride && !restored.ManualPending, "manual state survives controller reload");
                 reloaded.ResumeAutomaticControl();
                 Check(!reloaded.GetSnapshot().ManualOverride, "restore auto clears manual state");
-                Check(reloaded.ManualSuppressUntil > DateTime.Now.AddSeconds(10), "restore grants automatic takeover window");
+                Check(reloaded.ManualSuppressUntil > PolicyEngine.MonotonicSec() + 10, "restore grants automatic takeover window");
                 Check(!new AppConfig(path).GetBool("control.manualOverride", true), "restore auto clears persisted flag");
                 ctl.ResumeAutomaticControl();
             }
@@ -1182,6 +1497,55 @@ namespace MiPurifierNext.Tests
             }
         }
 
+        private static void TestMiIoRejectsWrongDidAndStaleReplies()
+        {
+            using (FakeDevice device = new FakeDevice("wrongdid", 180))
+            {
+                MiIoClient client = new MiIoClient("127.0.0.1", FakeDevice.TokenHex, 180, device.Port);
+                try
+                {
+                    Check(client.Connect(), "wrong-did handshake");
+                    bool failed = false;
+                    try { client.GetProp(new[] { "power" }); } catch (IOException) { failed = true; }
+                    Check(failed, "response with wrong device id is rejected");
+                }
+                finally { client.Close(); }
+            }
+            using (FakeDevice device = new FakeDevice("stalets", 180))
+            {
+                MiIoClient client = new MiIoClient("127.0.0.1", FakeDevice.TokenHex, 180, device.Port);
+                try
+                {
+                    Check(client.Connect(), "stale-ts handshake");
+                    bool failed = false;
+                    try { client.GetProp(new[] { "power" }); } catch (IOException) { failed = true; }
+                    Check(failed, "non-empty response with an old timestamp is rejected");
+                }
+                finally { client.Close(); }
+            }
+            using (FakeDevice device = new FakeDevice("sentstampminus1", 180))
+            {
+                MiIoClient client = new MiIoClient("127.0.0.1", FakeDevice.TokenHex, 180, device.Port);
+                try
+                {
+                    Check(client.Connect(), "sentstamp-minus-one handshake");
+                    Check(client.GetProp(new[] { "power" })["power"].ToString() == "on", "response at sentStamp - 1 is accepted");
+                }
+                finally { client.Close(); }
+            }
+        }
+
+        private static void TestMiIoRandomMessageId()
+        {
+            MiIoClient a = new MiIoClient("127.0.0.1", FakeDevice.TokenHex, 100);
+            MiIoClient b = new MiIoClient("127.0.0.1", FakeDevice.TokenHex, 100);
+            FieldInfo f = typeof(MiIoClient).GetField("_messageId", BindingFlags.Instance | BindingFlags.NonPublic);
+            Check(f != null, "message id seam exists");
+            int ida = (int)f.GetValue(a), idb = (int)f.GetValue(b);
+            Check(ida >= 1 && ida <= 0x40000000 && idb >= 1 && idb <= 0x40000000 && ida != idb, "initial transaction id is randomized");
+            a.Close(); b.Close();
+        }
+
         private static void TestManualCommandExecution()
         {
             string path = TempFile("config.json");
@@ -1200,16 +1564,16 @@ namespace MiPurifierNext.Tests
                     Dictionary<string, object> status = new Dictionary<string, object>();
                     status["power"] = "on"; status["mode"] = "silent"; status["favorite_level"] = 4;
                     ctl.ManualSetPower(false);
-                    bool handled = (bool)step.Invoke(ctl, new object[] { DateTime.Now, status });
+                    bool handled = (bool)step.Invoke(ctl, new object[] { PolicyEngine.MonotonicSec(), status });
                     Check(handled && device.LastMethod == "set_power" && device.LastParams.Contains("off"), "manual power command routed to device");
                     Check(ctl.GetSnapshot().ManualOverride && ctl.GetSnapshot().ManualPending, "manual command waits for device confirmation");
-                    status["power"] = "off"; step.Invoke(ctl, new object[] { DateTime.Now, status });
+                    status["power"] = "off"; step.Invoke(ctl, new object[] { PolicyEngine.MonotonicSec(), status });
                     Check(!ctl.GetSnapshot().ManualPending, "matching device state clears pending confirmation");
                     status["power"] = "on"; status["mode"] = "favorite"; status["favorite_level"] = 4;
                     ctl.ManualSetFavoriteLevel(7);
-                    step.Invoke(ctl, new object[] { DateTime.Now, status });
+                    step.Invoke(ctl, new object[] { PolicyEngine.MonotonicSec(), status });
                     Check(device.LastMethod == "set_level_favorite" && device.LastParams.Contains("7"), "manual favorite level routed to device");
-                    status["favorite_level"] = 7; step.Invoke(ctl, new object[] { DateTime.Now, status });
+                    status["favorite_level"] = 7; step.Invoke(ctl, new object[] { PolicyEngine.MonotonicSec(), status });
                     Check(!ctl.GetSnapshot().ManualPending, "favorite level confirmation clears pending");
                     ctl.ResumeAutomaticControl();
                     ctl.StopSilent();
@@ -1230,24 +1594,24 @@ namespace MiPurifierNext.Tests
                     Check(client.Connect(), "status cache fake handshake");
                     Controller ctl = new Controller(new AppConfig(path));
                     FieldInfo devField = typeof(Controller).GetField("_device", BindingFlags.Instance | BindingFlags.NonPublic);
-                    FieldInfo timeField = typeof(Controller).GetField("_lastStatusTime", BindingFlags.Instance | BindingFlags.NonPublic);
+                    FieldInfo monoField = typeof(Controller).GetField("_lastStatusMono", BindingFlags.Instance | BindingFlags.NonPublic);
                     MethodInfo cycle = typeof(Controller).GetMethod("Cycle", BindingFlags.Instance | BindingFlags.NonPublic);
-                    Check(devField != null && timeField != null && cycle != null, "status cache seams exist");
+                    Check(devField != null && monoField != null && cycle != null, "status cache seams exist");
                     devField.SetValue(ctl, client);
                     ctl.Online = true;
 
                     cycle.Invoke(ctl, null);
                     int req1 = device.Requests;
                     Check(req1 >= 1, "first cycle reads status from device");
-                    DateTime t1 = (DateTime)timeField.GetValue(ctl);
-                    Check(t1 != DateTime.MinValue, "first cycle records status time");
+                    double t1 = (double)monoField.GetValue(ctl);
+                    Check(t1 != double.NegativeInfinity, "first cycle records status time");
 
                     Thread.Sleep(50);
                     cycle.Invoke(ctl, null);
                     Check(device.Requests == req1, "cycle inside cache window hits cache without device read");
-                    Check((DateTime)timeField.GetValue(ctl) == t1, "cache hit does not move LastStatusTime");
+                    Check((double)monoField.GetValue(ctl) == t1, "cache hit does not move LastStatusTime");
 
-                    timeField.SetValue(ctl, DateTime.Now.AddSeconds(-10));
+                    monoField.SetValue(ctl, PolicyEngine.MonotonicSec() - 10);
                     cycle.Invoke(ctl, null);
                     Check(device.Requests > req1, "expired status cache re-reads device status");
 
@@ -1267,11 +1631,17 @@ namespace MiPurifierNext.Tests
                 PolicyEngine policy = new PolicyEngine();
                 PolicyDecision gameDecision = policy.DecideTwoState(cfg, null, null, null, null, "cs2.exe");
                 Check(gameDecision.State == PurifierState.Hot && gameDecision.ForceNow, "two-state without temperature still locks hot for game");
-                Check(!Controller.SkipWithoutTemperature(null, false, "cs2.exe", false, false, gameDecision), "game-lock decision is not skipped without temperature");
+
+                string fanPath = Path.Combine(Path.GetDirectoryName(path), "fan.json");
+                File.WriteAllText(fanPath, "{\"control\":{\"strategy\":\"fan\"}}", Encoding.UTF8);
+                Controller legacyFan = new Controller(new AppConfig(fanPath));
+                Check(legacyFan.GetSnapshot().ActiveStrategy == "temp2", "removed fan strategy falls back to default two-state strategy");
+                legacyFan.StopSilent();
+                Check(!Controller.SkipWithoutTemperature(null, "cs2.exe", false, false, gameDecision), "game-lock decision is not skipped without temperature");
                 PolicyDecision plain = new PolicyDecision { State = PurifierState.Cool, Source = "temp2", ForceNow = false };
-                Check(Controller.SkipWithoutTemperature(null, false, null, false, false, plain), "no temperature and no basis is skipped");
-                Check(!Controller.SkipWithoutTemperature(50.0, false, null, false, false, plain), "temperature present is not skipped");
-                Check(!Controller.SkipWithoutTemperature(null, false, null, true, false, plain), "game cooldown keeps decision without temperature");
+                Check(Controller.SkipWithoutTemperature(null, null, false, false, plain), "no temperature and no basis is skipped");
+                Check(!Controller.SkipWithoutTemperature(50.0, null, false, false, plain), "temperature present is not skipped");
+                Check(!Controller.SkipWithoutTemperature(null, null, true, false, plain), "game cooldown keeps decision without temperature");
             }
             finally { try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { } }
         }
@@ -1517,6 +1887,9 @@ namespace MiPurifierNext.Tests
                 ConnectionTestResult ok = fake.Test("127.0.0.1", FakeDevice.TokenHex, 250);
                 Check(ok.Success && ok.Connection != null, "readable device passes connection test");
                 Check(ok.Connection.DeviceId > 0 && ok.Connection.Token == FakeDevice.TokenHex, "connection test records device id and normalized token");
+                Check(ok.Connection.Model == "test.model" && device.FirstMethod == "miIO.info",
+                    "connection test reads device model info first");
+                Check(!device.SawWriteMethod, "connection test never sends write commands");
 
                 ConnectionTestResult timedOut = fake.Test("127.0.0.1", "ffffffffffffffffffffffffffffffff", 180);
                 Check(!timedOut.Success && timedOut.FailureKind == ConnectionTestFailureKind.Timeout, "silent response after handshake is reported as timeout");
@@ -1547,9 +1920,50 @@ namespace MiPurifierNext.Tests
             using (ConnectionWizardForm form = new ConnectionWizardForm(new ConnectionTester(), "已保存的连接信息无法读取，请重新录入设备令牌。"))
             {
                 Check(form.DeviceList.TabIndex == 0 && form.RescanButton.TabIndex == 1 &&
-                      form.AddressBox.TabIndex == 2 && form.TokenBox.TabIndex == 3 &&
-                      form.ConnectButton.TabIndex == 4 && form.LaterButton.TabIndex == 5,
-                      "wizard tab order follows discovery, field and action order");
+                      form.AddressBox.TabIndex == 2 && form.TokenHelpButton.TabIndex == 3 &&
+                      form.TokenBox.TabIndex == 4 && form.RememberCheckBox.TabIndex == 5 &&
+                      form.ConnectButton.TabIndex == 6 && form.LaterButton.TabIndex == 7,
+                      "wizard tab order follows discovery, field, help, remember and action order");
+                Check(form.TokenHelpButton.AccessibleName.Contains("获取设备地址") &&
+                      form.TokenHelpButton.Text.Contains("如何获取"),
+                      "wizard exposes a token and address help entry");
+                using (ConnectionGuideForm guide = form.CreateConnectionGuide())
+                {
+                    string guideText = "";
+                    foreach (Control control in guide.StepsPanel.Controls) guideText += control.Text + "\n";
+                    Check(guide.ClientSize.Height >= 500 && guide.CloseButton.AccessibleName.Contains("关闭"),
+                        "connection guide is a readable modal-sized help form");
+                    Check(guideText.Contains("IPv4") && guideText.Contains("32 位设备令牌") &&
+                          guideText.Contains("第三方工具") && guideText.Contains("不是小米官方产品") &&
+                          guideText.Contains("UDP 54321"),
+                          "connection guide covers address, token, unofficial tool warning and troubleshooting");
+                    Check(guide.Controls.Contains(guide.DownloadPageButton) && guide.DownloadPageButton.Text == "打开官方下载页" &&
+                          guide.DownloadPageButton.TabIndex == 1 && guide.CloseButton.TabIndex == 2,
+                        "connection guide adds a download page button before close in tab order");
+                    Check(guide.DownloadPageButton.AccessibleDescription.Contains("浏览器") &&
+                          guide.DownloadPageButton.AccessibleDescription.Contains("不自动下载"),
+                        "download page button explains it only opens the browser");
+                    Check(guideText.Contains("打开官方下载页") && guideText.Contains("不会自动下载"),
+                        "connection guide explains the download button does not download or run anything");
+                    string openedUrl = null;
+                    using (ConnectionGuideForm probe = new ConnectionGuideForm(UiCompactPalette.Light,
+                        delegate(string url) { openedUrl = url; return true; }))
+                    {
+                        bool opened = probe.OpenDownloadPage();
+                        Check(opened && openedUrl == ConnectionGuideForm.TokenToolReleasesUrl,
+                            "download page button hands only the fixed third-party releases URL to the browser");
+                    }
+                    Check(ConnectionGuideForm.TokenToolReleasesUrl ==
+                          "https://github.com/PiotrMachowski/Xiaomi-cloud-tokens-extractor/releases/latest",
+                        "download page URL stays on the third-party project's official HTTPS releases page");
+                }
+                Check(form.RememberCheckBox.Checked && form.RememberConnection,
+                    "wizard remembers connections by default");
+                Check(form.RememberCheckBox.AccessibleDescription.Contains("DPAPI"),
+                    "remember option explains DPAPI scope");
+                form.RememberCheckBox.Checked = false;
+                Check(!form.RememberConnection, "unchecking remember option keeps connection session-only");
+                form.RememberCheckBox.Checked = true;
                 Check(form.TokenBox.UseSystemPasswordChar, "token input is masked");
                 ContextMenuStrip tokenMenu = form.TokenBox.ContextMenuStrip;
                 bool hasCopy = false, hasPaste = false;
@@ -1672,6 +2086,132 @@ namespace MiPurifierNext.Tests
             }
         }
 
+        private static void TestLanDiscoveryRetriesLostPacket()
+        {
+            UdpClient probe = null;
+            UdpClient client = null;
+            Thread responder = null;
+            try
+            {
+                probe = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+                int port = ((IPEndPoint)probe.Client.LocalEndPoint).Port;
+                probe.Close();
+                probe = null;
+                responder = new Thread(delegate()
+                {
+                    Thread.Sleep(250);
+                    UdpClient lateServer = null;
+                    try
+                    {
+                        lateServer = new UdpClient(new IPEndPoint(IPAddress.Loopback, port));
+                        lateServer.Client.ReceiveTimeout = 1500;
+                        IPEndPoint from = new IPEndPoint(IPAddress.Any, 0);
+                        byte[] request = lateServer.Receive(ref from);
+                        if (request != null && request.Length == 32 && request[0] == 0x21 && request[1] == 0x31)
+                        {
+                            byte[] reply = BuildDiscoveryReply(0x01020304L);
+                            lateServer.Send(reply, reply.Length, new IPEndPoint(from.Address, from.Port));
+                        }
+                    }
+                    catch { }
+                    finally { if (lateServer != null) lateServer.Close(); }
+                });
+                responder.IsBackground = true;
+                responder.Start();
+                client = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+                List<DiscoveryCandidate> found = LanDiscovery.DiscoverCore(client,
+                    new IPEndPoint(IPAddress.Loopback, port), 900, 3, 0);
+                responder.Join(1500);
+                Check(found.Count == 1 && found[0].Address == "127.0.0.1" && found[0].DeviceId == 0x01020304L,
+                    "discovery resends hello after an initial lost packet");
+            }
+            finally
+            {
+                if (responder != null) responder.Join(500);
+                if (client != null) client.Close();
+                if (probe != null) probe.Close();
+            }
+        }
+        private static void TestLanDiscoveryBroadcastTargets()
+        {
+            Check(LanDiscovery.GetBroadcastAddress(IPAddress.Parse("192.168.10.23"), IPAddress.Parse("255.255.255.0")).ToString() == "192.168.10.255",
+                "slash-24 broadcast address is derived");
+            Check(LanDiscovery.GetBroadcastAddress(IPAddress.Parse("10.20.35.7"), IPAddress.Parse("255.255.240.0")).ToString() == "10.20.47.255",
+                "non-octet subnet mask broadcast is derived");
+            Check(LanDiscovery.GetBroadcastAddress(IPAddress.Parse("192.168.10.23"), IPAddress.Parse("255.255.255.255")) == null,
+                "slash-32 mask has no subnet broadcast");
+            List<IPEndPoint> targets = LanDiscovery.BuildBroadcastTargets();
+            Check(targets.Exists(delegate(IPEndPoint p) { return p.Address.Equals(IPAddress.Broadcast); }),
+                "discovery always includes the limited broadcast address");
+            bool checkedInterface = false;
+            foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                foreach (UnicastIPAddressInformation unicast in ni.GetIPProperties().UnicastAddresses)
+                {
+                    if (unicast.Address.AddressFamily != AddressFamily.InterNetwork || unicast.IPv4Mask == null) continue;
+                    IPAddress broadcast = LanDiscovery.GetBroadcastAddress(unicast.Address, unicast.IPv4Mask);
+                    if (broadcast == null) continue;
+                    checkedInterface = true;
+                    Check(targets.Exists(delegate(IPEndPoint p) { return p.Address.Equals(broadcast); }),
+                        "discovery includes each active IPv4 interface subnet broadcast");
+                }
+            }
+            if (!checkedInterface)
+                Console.WriteLine("[INFO] no active non-loopback IPv4 interface on this machine");
+        }
+
+        private static void TestLanDiscoveryMultipleTargets()
+        {
+            UdpClient probe = null;
+            UdpClient client = null;
+            Thread responder = null;
+            ManualResetEvent ready = new ManualResetEvent(false);
+            try
+            {
+                probe = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+                int port = ((IPEndPoint)probe.Client.LocalEndPoint).Port;
+                probe.Close();
+                probe = null;
+                responder = new Thread(delegate()
+                {
+                    UdpClient server = null;
+                    try
+                    {
+                        server = new UdpClient(new IPEndPoint(IPAddress.Parse("127.0.0.2"), port));
+                        server.Client.ReceiveTimeout = 1000;
+                        ready.Set();
+                        IPEndPoint from = new IPEndPoint(IPAddress.Any, 0);
+                        byte[] request = server.Receive(ref from);
+                        if (request != null && request.Length == 32 && request[0] == 0x21 && request[1] == 0x31)
+                        {
+                            byte[] reply = BuildDiscoveryReply(0x01020304L);
+                            server.Send(reply, reply.Length, new IPEndPoint(from.Address, from.Port));
+                        }
+                    }
+                    catch { }
+                    finally { if (server != null) server.Close(); }
+                });
+                responder.IsBackground = true;
+                responder.Start();
+                ready.WaitOne(1000);
+                client = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+                List<IPEndPoint> targets = new List<IPEndPoint>();
+                targets.Add(new IPEndPoint(IPAddress.Loopback, port));
+                targets.Add(new IPEndPoint(IPAddress.Parse("127.0.0.2"), port));
+                List<DiscoveryCandidate> found = LanDiscovery.DiscoverCore(client, targets, 700, 1, 0);
+                responder.Join(1500);
+                Check(found.Count == 1 && found[0].Address == "127.0.0.2" && found[0].DeviceId == 0x01020304L,
+                    "multi-target discovery collects a reply from any target interface");
+            }
+            finally
+            {
+                ready.Close();
+                if (responder != null) responder.Join(500);
+                if (client != null) client.Close();
+                if (probe != null) probe.Close();
+            }
+        }
         private static void TestWizardDiscoverySelection()
         {
             List<DiscoveryCandidate> candidates = new List<DiscoveryCandidate>();
@@ -1707,27 +2247,49 @@ namespace MiPurifierNext.Tests
                 long seenDeviceId = 0;
                 Controller ctl = new Controller(new AppConfig(cfgPath), original, store,
                     delegate(long expected, int timeoutMs) { seenDeviceId = expected; return "192.0.2.77"; });
+                bool verifyOk = true;
+                long verifiedDeviceId = 0;
+                ctl.VerifyRediscoveredCandidateHook = delegate(string address, string token, long expected)
+                {
+                    verifiedDeviceId = expected;
+                    return verifyOk;
+                };
                 FieldInfo offlineField = typeof(Controller).GetField("_offlineSince", BindingFlags.Instance | BindingFlags.NonPublic);
                 FieldInfo startedField = typeof(Controller).GetField("_startedAt", BindingFlags.Instance | BindingFlags.NonPublic);
                 FieldInfo lastDiscoverField = typeof(Controller).GetField("_lastDiscoverAt", BindingFlags.Instance | BindingFlags.NonPublic);
                 MethodInfo rediscover = typeof(Controller).GetMethod("TryRediscover", BindingFlags.Instance | BindingFlags.NonPublic);
                 Check(offlineField != null && startedField != null && lastDiscoverField != null && rediscover != null, "address rediscovery seams exist");
-                DateTime now = DateTime.Now;
-                offlineField.SetValue(ctl, now.AddSeconds(-1000));
-                startedField.SetValue(ctl, now.AddSeconds(-1000));
-                lastDiscoverField.SetValue(ctl, DateTime.MinValue);
+                double now = PolicyEngine.MonotonicSec();
+                offlineField.SetValue(ctl, now - 1000);
+                startedField.SetValue(ctl, now - 1000);
+                lastDiscoverField.SetValue(ctl, double.NegativeInfinity);
                 rediscover.Invoke(ctl, new object[] { now });
                 Check(seenDeviceId == 0x12345678L, "rediscovery searches for saved device id");
+                Check(verifiedDeviceId == 0x12345678L, "rediscovery verifies the candidate address with the token before persisting");
                 Check(ctl.Connection.Address == "192.0.2.77", "rediscovery updates runtime address");
                 Check(store.Load().Address == "192.0.2.77", "rediscovery updates encrypted address atomically");
                 Check(!File.ReadAllText(cfgPath, Encoding.UTF8).Contains("192.0.2.77"), "rediscovery does not write address to config");
+                verifyOk = false;
+                ctl.SetConnection(original.WithAddress("192.0.2.10"), false);
+                offlineField.SetValue(ctl, now - 1000); startedField.SetValue(ctl, now - 1000); lastDiscoverField.SetValue(ctl, double.NegativeInfinity);
+                rediscover.Invoke(ctl, new object[] { now });
+                Check(ctl.Connection.Address == "192.0.2.10", "unverified rediscovery candidate is rejected");
+                Check(store.Load().Address == "192.0.2.77", "rejected rediscovery candidate is not persisted");
+                verifyOk = true;
                 ctl.SetConnection(original.WithAddress("192.0.2.10"), false);
                 FieldInfo deviceField = typeof(Controller).GetField("_device", BindingFlags.Instance | BindingFlags.NonPublic);
                 Check(deviceField != null, "device seam exists for rediscovery fallback");
                 deviceField.SetValue(ctl, new MiIoClient("127.0.0.1", original.Token, 100));
-                offlineField.SetValue(ctl, now.AddSeconds(-1000)); startedField.SetValue(ctl, now.AddSeconds(-1000)); lastDiscoverField.SetValue(ctl, DateTime.MinValue);
+                offlineField.SetValue(ctl, now - 1000); startedField.SetValue(ctl, now - 1000); lastDiscoverField.SetValue(ctl, double.NegativeInfinity);
                 rediscover.Invoke(ctl, new object[] { now });
                 Check(ctl.Connection.Address == "192.0.2.77", "failed client with unknown id still rediscovers saved device id");
+                MethodInfo saveConnection = typeof(Controller).GetMethod("TrySaveConnection", BindingFlags.Instance | BindingFlags.NonPublic);
+                Check(saveConnection != null, "connection persistence seam exists");
+                ctl.PersistConnection = false;
+                ctl.SetConnection(original.WithAddress("192.0.2.99"), false);
+                saveConnection.Invoke(ctl, null);
+                Check(store.Load().Address == "192.0.2.77", "session-only connection cannot be written by rediscovery refresh");
+                ctl.PersistConnection = true;
                 Check(Controller.IsExpectedDevice(original, 0x12345678L) && !Controller.IsExpectedDevice(original, 0x87654321L) &&
                       Controller.IsExpectedDevice(new DeviceConnection("192.0.2.10", original.Token, 0, ""), 0x87654321L),
                       "saved device id rejects a different device; legacy unknown id can bind");
@@ -1740,8 +2302,10 @@ namespace MiPurifierNext.Tests
             DateTime now = new DateTime(2026, 12, 31, 12, 0, 0);
             ControllerSnapshot offline = new ControllerSnapshot();
             UiCompactState state = UiCompactState.Build(offline, now, false);
-            Check(state.StatusText == "未连接 · 设置" && !state.ConnectionConfigured && state.ReconnectClickable,
+            Check(state.StatusText == "未连接" && !state.ConnectionConfigured && state.ReconnectClickable,
                 "unconfigured offline state points user to settings");
+            Check(state.ControlText == "尚未连接设备" && state.ControlDetail == "点击“连接与设置”开始" && state.TempHint == "连接后显示温度",
+                "unconfigured state explains the connection entry");
 
             using (UiCompactForm form = new UiCompactForm())
             {
@@ -1749,9 +2313,9 @@ namespace MiPurifierNext.Tests
                 form.SetConnectionConfigured(false);
                 form.UpdateState(offline, now);
                 form.LayoutControls();
-                Check(form.SettingsButton.Text == "设置", "main window exposes visible settings link");
-                Check(form.SettingsButton.Left >= form.AutoButton.Right && form.SettingsButton.Right <= 300,
-                    "settings link fits beside mode controls");
+                Check(form.SettingsButton.Text == "连接与设置", "main window exposes visible settings link");
+                Check(form.SettingsButton.Top >= form.LevelSlider.Bottom && form.SettingsButton.Right <= 300,
+                    "settings link fits in the secondary action row");
 
                 int settingsClicks = 0;
                 int reconnectClicks = 0;
@@ -1820,11 +2384,16 @@ namespace MiPurifierNext.Tests
                 CredentialStore store = new CredentialStore(Path.Combine(dir, "credentials.dat"));
                 using (SettingsForm form = new SettingsForm(cfg, ctl, store, new ConnectionTester(), UiCompactPalette.Light, 1))
                 {
+                    Check(form.ClientSize.Width == 300 && form.ClientSize.Height == 300, "settings form matches the main window size");
                     form.StartPosition = FormStartPosition.Manual;
                     form.Location = new Point(-32000, -32000);
                     form.ShowInTaskbar = false;
                     form.Show();
                     Application.DoEvents();
+                    form.PlaceBottomRight();
+                    Application.DoEvents();
+                    Rectangle settingsWork = Screen.FromPoint(Cursor.Position).WorkingArea;
+                    Check(form.Location == UiCompactPlacement.BottomRight(settingsWork, form.Size, 8), "settings window docks to the bottom-right corner like the main window");
                     Check(form.ActiveTab == 1 && form.SaveButton.Visible, "advanced tab shows its save action");
                     form.ShowTab(0);
                     Check(!form.SaveButton.Visible, "connection tab hides advanced save action");
@@ -1854,18 +2423,31 @@ namespace MiPurifierNext.Tests
                     Check(unchanged.GetNum("control.tempOffC", 0) == 63, "invalid threshold edit does not overwrite saved value");
 
                     form.LowThresholdBox.Value = 60m;
-                    int fanIndex = -1;
+                    int customIndex = -1;
+                    int legacyItemCount = 0;
                     for (int i = 0; i < form.StrategyBox.Items.Count; i++)
-                        if (form.StrategyBox.Items[i].ToString().Contains("风扇桥接")) fanIndex = i;
-                    Check(fanIndex >= 0, "fan bridge strategy is available");
-                    form.StrategyBox.SelectedIndex = fanIndex;
-                    form.HighThresholdBox.Value = 75m;
-                    form.LowThresholdBox.Value = 65m;
+                    {
+                        string itemText = form.StrategyBox.Items[i].ToString();
+                        if (itemText.Contains("自定义")) customIndex = i;
+                        if (itemText.Contains("风扇桥接") || itemText.Contains("经典两态")) legacyItemCount++;
+                    }
+                    Check(customIndex >= 0, "custom curve strategy is offered");
+                    Check(legacyItemCount == 0, "fan bridge and legacy two-state strategies are removed from the list");
+                    form.StrategyBox.SelectedIndex = customIndex;
+                    Check(form.CurveSummaryLabel.Visible && form.EditCurveButton.Visible &&
+                          !form.HighThresholdBox.Visible && !form.LowThresholdBox.Visible,
+                        "custom strategy shows the curve editor instead of thresholds");
+                    form.ApplyCurvePoints(new TempCurvePoint[] {
+                        new TempCurvePoint(45, 1), new TempCurvePoint(55, 3),
+                        new TempCurvePoint(65, 6), new TempCurvePoint(75, 10) });
                     form.RetryIntervalBox.Value = 31m;
-                    Check(form.SaveAdvancedSettings(), "fan strategy settings save succeeds");
-                    AppConfig fanCfg = new AppConfig(cfgPath);
-                    Check(fanCfg.GetStr("control.strategy", "") == "fan" && fanCfg.GetNum("control.stHighOnC", 0) == 75 &&
-                          fanCfg.GetNum("control.stLowOnC", 0) == 65, "fan strategy writes its own threshold keys");
+                    Check(form.SaveAdvancedSettings(), "custom strategy settings save succeeds");
+                    AppConfig customCfg = new AppConfig(cfgPath);
+                    TempCurvePoint[] savedCurve = TempCurve.Load(customCfg);
+                    Check(customCfg.GetStr("control.strategy", "") == "custom" && savedCurve.Length == 4 &&
+                          savedCurve[0].TempC == 45 && savedCurve[0].Level == 1 &&
+                          savedCurve[3].TempC == 75 && savedCurve[3].Level == 10,
+                          "custom curve persists under control.customCurve");
                     Check(form.AdvancedStatusLabel.Text.Contains("重启"), "strategy change reports restart requirement");
                 }
 
@@ -1877,10 +2459,10 @@ namespace MiPurifierNext.Tests
                 {
                     using (SettingsForm emptyForm = new SettingsForm(emptyCfg, emptyCtl, store, new ConnectionTester(), UiCompactPalette.Light, 1))
                     {
-                        Check(emptyForm.StrategyBox.SelectedItem.ToString().Contains("智能温控"),
-                            "empty config uses the controller's default smart strategy");
-                        Check(emptyForm.HighThresholdBox.Value == 72m && emptyForm.LowThresholdBox.Value == 66m,
-                            "empty config loads smart-strategy threshold defaults");
+                        Check(emptyForm.StrategyBox.SelectedItem.ToString().Contains("两态温控"),
+                            "empty config uses the controller's default two-state strategy");
+                        Check(emptyForm.HighThresholdBox.Value == 68m && emptyForm.LowThresholdBox.Value == 64m,
+                            "empty config loads two-state threshold defaults");
                         emptyForm.HighThresholdBox.Value = 74m;
                         emptyForm.LowThresholdBox.Value = 65m;
                         emptyForm.RetryIntervalBox.Value = 41m;
@@ -1890,15 +2472,16 @@ namespace MiPurifierNext.Tests
                             Check(!emptyForm.SaveAdvancedSettings() && emptyForm.AdvancedStatusLabel.Text.Contains("恢复"),
                                 "failed config save reports rollback");
                         }
-                        Check(emptyCfg.GetStr("control.strategy", "") == "temp" &&
-                              emptyCfg.GetNum("control.stHighOnC", 0) == 72 && emptyCfg.GetNum("control.stLowOnC", 0) == 66 &&
-                              emptyCfg.GetInt("lifecycle.retryIntervalSec", 0) == 30 && emptyCfg.GetInt("logging.keepDays", 0) == 14,
+                        Check(emptyCfg.Get("control.strategy", null) == null && emptyCfg.Get("control.tempOnC", null) == null &&
+                              emptyCfg.Get("control.tempOffC", null) == null && emptyCfg.Get("lifecycle.retryIntervalSec", null) == null &&
+                              emptyCfg.Get("logging.keepDays", null) == null &&
+                              emptyCfg.GetNum("control.tempOnC", 68) == 68 && emptyCfg.GetInt("logging.keepDays", 14) == 14,
                               "failed save restores in-memory config values");
                         Check(emptyForm.SaveAdvancedSettings(), "same settings save after config becomes writable");
                         AppConfig savedEmpty = new AppConfig(emptyPath);
-                        Check(savedEmpty.GetStr("control.strategy", "") == "temp" &&
-                              savedEmpty.GetNum("control.stHighOnC", 0) == 74 && savedEmpty.GetNum("control.stLowOnC", 0) == 65,
-                              "smart-strategy thresholds persist under their own keys");
+                        Check(savedEmpty.GetStr("control.strategy", "") == "temp2" &&
+                              savedEmpty.GetNum("control.tempOnC", 0) == 74 && savedEmpty.GetNum("control.tempOffC", 0) == 65,
+                              "two-state thresholds persist under their own keys");
                     }
                 }
                 finally { emptyCtl.StopSilent(); }
@@ -1938,6 +2521,21 @@ namespace MiPurifierNext.Tests
                     Check(form.TestConnectionButton.Enabled && form.UnbindButton.Enabled && form.ChangeDeviceButton.Text == "更换设备",
                         "bound connection enables test, change and unbind actions");
 
+                    DeviceConnection ephemeral = new DeviceConnection("192.0.2.20", "ffffffffffffffffffffffffffffffff", 9, "other.model");
+                    store.Save(connection);
+                    form.BindConnection(ephemeral, false);
+                    Check(ctl.Connection == ephemeral && ctl.PersistConnection == false && store.Load().Address == "192.0.2.10",
+                        "session-only binding keeps previous encrypted credentials untouched");
+                    Check(form.ConnectionSummaryLabel.Text.Contains("仅本次运行（未保存）"),
+                        "connection tab marks session-only binding");
+                    Check(form.ConnectionStatusLabel.Text.Contains("仅本次运行有效"),
+                        "connection status explains session-only binding");
+
+                    DeviceConnection remembered = new DeviceConnection("192.0.2.30", "0123456789abcdef0123456789abcdef", 10, "saved.model");
+                    form.BindConnection(remembered, true);
+                    Check(ctl.Connection == remembered && ctl.PersistConnection && store.Load().Address == "192.0.2.30",
+                        "remembered binding writes DPAPI credential and enables persistence");
+
                     form.DetachConnection();
                     Check(ctl.Connection == null && store.Load() == null, "detach removes runtime and encrypted connection");
                     Check(form.ConnectionSummaryLabel.Text.Contains("尚未连接") && !form.TestConnectionButton.Enabled && !form.UnbindButton.Enabled,
@@ -1972,7 +2570,7 @@ namespace MiPurifierNext.Tests
             Check(programText.Contains("if (_exitRequested)"), "ui timer exits only on explicit exit request");
             Check(programText.Contains("if (connection == null)") && !programText.Contains("connection == null && !hidden"),
                   "missing connection opens wizard even on hidden autostart");
-            Check(programText.Contains("SystemEvents.SessionEnding -= _sessionEndingHandler"), "session ending handler is unsubscribed on exit");
+            Check(!programText.Contains("SystemEvents.SessionEnding"), "program does not subscribe to the session-ending query phase");
             string watchText = File.ReadAllText(watch, Encoding.UTF8);
             int iFlag = watchText.IndexOf("SessionEnding = true;", StringComparison.Ordinal);
             int iSend = watchText.IndexOf("SendPowerOffFast(", StringComparison.Ordinal);
@@ -2039,7 +2637,7 @@ namespace MiPurifierNext.Tests
             {
                 using (FakeDevice device = new FakeDevice("garbage", 180))
                 {
-                    MiIoClient.SendPowerOffFast("127.0.0.1", FakeDevice.TokenHex, true, logPath, device.Port);
+                    MiIoClient.SendPowerOffFast("127.0.0.1", FakeDevice.TokenHex, true, logPath, device.Port, FakeDevice.DeviceId);
                 }
                 string log = File.ReadAllText(logPath);
                 Check(log.Contains("power-off failed"), "garbage replies never count as power-off success");
@@ -2048,55 +2646,24 @@ namespace MiPurifierNext.Tests
                 string log2 = Path.Combine(dir, "session-hook2.log");
                 using (FakeDevice device = new FakeDevice("normal", 180))
                 {
-                    MiIoClient.SendPowerOffFast("127.0.0.1", FakeDevice.TokenHex, true, log2, device.Port);
+                    MiIoClient.SendPowerOffFast("127.0.0.1", FakeDevice.TokenHex, true, log2, device.Port, FakeDevice.DeviceId);
                 }
                 string logOk = File.ReadAllText(log2);
                 Check(logOk.Contains("power-off ok"), "valid ack logs power-off ok");
                 Check(!logOk.Contains("power-off failed"), "valid ack does not log failure");
                 Check(!logOk.Contains(FakeDevice.TokenHex) && !logOk.Contains("did=") && !logOk.Contains("127.0.0.1"), "power-off log omits token, device id and address");
+
+                string log3 = Path.Combine(dir, "session-hook3.log");
+                using (FakeDevice device = new FakeDevice("normal", 180))
+                {
+                    MiIoClient.SendPowerOffFast("127.0.0.1", FakeDevice.TokenHex, true, log3, device.Port, 0x11111111L);
+                }
+                string logWrongDid = File.ReadAllText(log3);
+                Check(logWrongDid.Contains("power-off failed") && !logWrongDid.Contains("power-off ok"), "power-off handshake rejects a device id that does not match the bound device");
             }
             finally { try { Directory.Delete(dir, true); } catch { } }
         }
 
-        private static byte[] BuildFanPublishPacket(string payload)
-        {
-            byte[] topic = Encoding.UTF8.GetBytes("System/FanInfo");
-            byte[] body = Encoding.UTF8.GetBytes(payload);
-            List<byte> list = new List<byte>();
-            list.Add(0x30);
-            int len = 2 + topic.Length + body.Length;
-            do { byte d = (byte)(len % 128); len /= 128; if (len > 0) d |= 0x80; list.Add(d); } while (len > 0);
-            list.Add((byte)(topic.Length >> 8)); list.Add((byte)(topic.Length & 0xFF));
-            list.AddRange(topic); list.AddRange(body);
-            return list.ToArray();
-        }
-
-        private static void TestGcuFanBridgeSplitPackets()
-        {
-            GcuFanBridge bridge = new GcuFanBridge();
-            MethodInfo append = typeof(GcuFanBridge).GetMethod("AppendAndProcess", BindingFlags.Instance | BindingFlags.NonPublic);
-            Check(append != null, "gcu fan bridge buffer seam exists");
-            byte[] pkt = BuildFanPublishPacket("{\"CpuFanDuty\":33,\"CpuFanRpm\":2073}");
-            int cut = pkt.Length / 2;
-            byte[] part1 = new byte[cut]; Array.Copy(pkt, 0, part1, 0, cut);
-            byte[] part2 = new byte[pkt.Length - cut]; Array.Copy(pkt, cut, part2, 0, part2.Length);
-            append.Invoke(bridge, new object[] { part1, cut });
-            Check(bridge.CpuDuty == -1, "partial MQTT packet is not consumed");
-            append.Invoke(bridge, new object[] { part2, part2.Length });
-            Check(bridge.CpuDuty == 33 && bridge.CpuRpm == 2073, "MQTT packet split across reads parses after the rest arrives");
-        }
-
-        private static void TestGcuFanBridgeMultiByteLength()
-        {
-            GcuFanBridge bridge = new GcuFanBridge();
-            MethodInfo append = typeof(GcuFanBridge).GetMethod("AppendAndProcess", BindingFlags.Instance | BindingFlags.NonPublic);
-            Check(append != null, "gcu fan bridge buffer seam exists");
-            string payload = "{\"CpuFanDuty\":44,\"CpuFanRpm\":1500,\"Pad\":\"" + new string('x', 120) + "\"}";
-            byte[] pkt = BuildFanPublishPacket(payload);
-            Check(pkt.Length > 127, "fixture packet uses multi-byte MQTT length");
-            append.Invoke(bridge, new object[] { pkt, pkt.Length });
-            Check(bridge.CpuDuty == 44 && bridge.CpuRpm == 1500, "multi-byte MQTT remaining length parses");
-        }
         private static void TestRediscoverSkippedWithoutKnownDeviceId()
         {
             string path = TempFile("config.json");
@@ -2113,11 +2680,11 @@ namespace MiPurifierNext.Tests
                 MethodInfo rediscover = typeof(Controller).GetMethod("TryRediscover", BindingFlags.Instance | BindingFlags.NonPublic);
                 Check(devField != null && offlineField != null && lastDiscoverField != null && startedField != null && rediscover != null, "rediscover seams exist");
                 devField.SetValue(ctl, new MiIoClient("127.0.0.1", "0123456789abcdef0123456789abcdef", 100));
-                offlineField.SetValue(ctl, DateTime.Now.AddSeconds(-1000));
-                startedField.SetValue(ctl, DateTime.Now.AddSeconds(-1000));
-                lastDiscoverField.SetValue(ctl, DateTime.MinValue);
+                offlineField.SetValue(ctl, PolicyEngine.MonotonicSec() - 1000);
+                startedField.SetValue(ctl, PolicyEngine.MonotonicSec() - 1000);
+                lastDiscoverField.SetValue(ctl, double.NegativeInfinity);
                 Stopwatch sw = Stopwatch.StartNew();
-                rediscover.Invoke(ctl, new object[] { DateTime.Now });
+                rediscover.Invoke(ctl, new object[] { PolicyEngine.MonotonicSec() });
                 sw.Stop();
                 Check(sw.ElapsedMilliseconds < 200, "broadcast discovery skipped while device id is unknown");
                 Check(cfg.GetStr("device.ip", "") == "127.0.0.1", "unknown device id does not rewrite configured ip");
@@ -2125,10 +2692,1013 @@ namespace MiPurifierNext.Tests
             }
             finally { try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { } }
         }
+
+
+
+
+
+
+
+
+
+
+
+
+        private static void TestWizardFailureFocusAndCopy()
+        {
+            using (ConnectionWizardForm form = new ConnectionWizardForm(new ConnectionTester(), null, UiCompactPalette.Light,
+                delegate(int timeoutMs) { return new List<DiscoveryCandidate>(); }))
+            {
+                form.Show();
+                Application.DoEvents();
+                form.TokenBox.Text = "00112233445566778899aabbccddeeff";
+                MethodInfo finish = typeof(ConnectionWizardForm).GetMethod("FinishTest", BindingFlags.Instance | BindingFlags.NonPublic);
+                Check(finish != null, "wizard finish seam exists");
+
+                form.ActiveControl = form.AddressBox;
+                form.TokenBox.SelectionStart = 0;
+                form.TokenBox.SelectionLength = 0;
+                finish.Invoke(form, new object[] { ConnectionTestResult.Fail(ConnectionTestFailureKind.Timeout, "读取超时，请检查网络。") });
+                Application.DoEvents();
+                Check(form.ActiveControl != form.TokenBox, "timeout keeps focus away from the token field");
+                Check(form.TokenBox.SelectionLength == 0, "timeout does not select the token text");
+
+                form.ActiveControl = form.AddressBox;
+                finish.Invoke(form, new object[] { ConnectionTestResult.Fail(ConnectionTestFailureKind.TokenRejected, "设备拒绝了令牌。") });
+                Application.DoEvents();
+                Check(form.ActiveControl == form.TokenBox, "token rejection focuses the token field");
+                Check(form.TokenBox.SelectionLength == form.TokenBox.TextLength, "token rejection selects the token text");
+            }
+        }
+
+        private static void TestUserFacingCopyFixes()
+        {
+            string appFormsFile = FindRepoFile(Path.Combine("src", "AppForms.cs"));
+            string compactFile = FindRepoFile(Path.Combine("src", "CompactUi.cs"));
+            Check(appFormsFile != null && compactFile != null, "copy source files found");
+            string appFormsText = File.ReadAllText(appFormsFile, Encoding.UTF8);
+            string compactText = File.ReadAllText(compactFile, Encoding.UTF8);
+            Check(!appFormsText.Contains("点关闭或最小化") && appFormsText.Contains("点窗口外") && appFormsText.Contains("Esc"),
+                "tray hide hint describes the real ways to hide the window");
+            Check(!compactText.Contains("运行时不抢焦点") && compactText.Contains("游戏时小窗不切回桌面"),
+                "no-focus switch uses plain-language wording");
+
+            using (UiCompactForm form = new UiCompactForm())
+            {
+                Check(form.NoFocusSwitch.AccessibleName == "游戏时小窗不切回桌面",
+                    "no-focus switch accessible name uses the plain wording");
+            }
+        }
+
+
+        private static void TestSnapshotExposesMonotonicStatusAge()
+        {
+            string path = TempFile("config.json");
+            double fake = 5000.0;
+            PolicyEngine.MonotonicSecOverride = delegate { return fake; };
+            try
+            {
+                File.WriteAllText(path, "{}", Encoding.UTF8);
+                Controller ctl = new Controller(new AppConfig(path));
+                FieldInfo monoField = typeof(Controller).GetField("_lastStatusMono", BindingFlags.Instance | BindingFlags.NonPublic);
+                Check(monoField != null, "monotonic status age seam exists");
+                monoField.SetValue(ctl, 4900.0);
+                Check(Math.Abs(ctl.GetSnapshot().StatusAgeSeconds - 100.0) < 0.01,
+                    "snapshot exposes status age from the monotonic clock");
+                monoField.SetValue(ctl, double.NegativeInfinity);
+                Check(ctl.GetSnapshot().StatusAgeSeconds == -1, "invalidated status reports no age");
+            }
+            finally
+            {
+                PolicyEngine.MonotonicSecOverride = null;
+                try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { }
+            }
+        }
+
+        private static void TestThemeSwitchReappliesToneColors()
+        {
+            DateTime now = new DateTime(2026, 12, 30, 12, 0, 0);
+            ControllerSnapshot s = new ControllerSnapshot();
+            s.Online = true; s.State = PurifierState.Cool; s.SlowTemp = 62.0;
+            s.LastStatus = new Dictionary<string, object>();
+            s.LastStatus["power"] = "on"; s.LastStatus["mode"] = "auto"; s.LastStatus["favorite_level"] = 6;
+            s.StatusAgeSeconds = 0;
+            UiCompactState st = UiCompactState.Build(s, now);
+            using (UiCompactForm form = new UiCompactForm())
+            {
+                form.SetThemeOverride(true);
+                form.UpdateState(st);
+                Color lightPill = form.StatusButton.PillFill;
+                form.SetThemeOverride(false);
+                Color darkPill = form.StatusButton.PillFill;
+                Check(lightPill.ToArgb() != darkPill.ToArgb(),
+                    "theme switch re-applies tone colors without a state change");
+            }
+        }
+
+        private static void TestRunningGamesUpdateIsStable()
+        {
+            using (UiCompactForm form = new UiCompactForm())
+            {
+                form.ShowGameListView();
+                form.UpdateRunningGames(new string[] { "cs2.exe" });
+                FieldInfo gamesField = typeof(UiCompactForm).GetField("_runningGames", BindingFlags.Instance | BindingFlags.NonPublic);
+                Check(gamesField != null, "running games seam exists");
+                IList<string> games = (IList<string>)gamesField.GetValue(form);
+                form.UpdateRunningGames(new string[] { "CS2.exe" });
+                Check(games.Count == 1 && games[0] == "cs2.exe",
+                    "unchanged running games keep the cached list without rebuilding");
+                form.UpdateRunningGames(new string[] { "cs2.exe", "valorant.exe" });
+                Check(games.Count == 2 && games[1] == "valorant.exe", "changed running games replace the cached list");
+            }
+        }
+
+        private static void TestConfigTryCommitIsTransactional()
+        {
+            string path = TempFile("config.json");
+            try
+            {
+                File.WriteAllText(path, "{\"a\":1,\"keep\":\"yes\"}", Encoding.UTF8);
+                AppConfig cfg = new AppConfig(path);
+                string error;
+                bool ok = cfg.TryCommit(delegate(AppConfig c)
+                {
+                    c.Set("a", 2);
+                    c.Set("b", "x");
+                }, out error);
+                Check(ok && error == null && cfg.GetInt("a", 0) == 2 && cfg.GetStr("b", "") == "x",
+                    "transactional commit applies and saves changes");
+                AppConfig reread = new AppConfig(path);
+                Check(reread.GetInt("a", 0) == 2 && reread.GetStr("b", "") == "x", "transactional commit writes to disk");
+                bool failed = cfg.TryCommit(delegate(AppConfig c)
+                {
+                    c.Set("a", 99);
+                    throw new InvalidOperationException("boom");
+                }, out error);
+                Check(!failed && !string.IsNullOrEmpty(error), "transactional commit reports a failed update");
+                Check(cfg.GetInt("a", 0) == 2 && new AppConfig(path).GetInt("a", 0) == 2,
+                    "failed transactional commit leaves memory and disk unchanged");
+            }
+            finally { try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { } }
+        }
+
+        private static void TestLogKeepDaysAppliesOnReload()
+        {
+            string path = TempFile("config.json");
+            FieldInfo keep = typeof(AppLog).GetField("_keepDays", BindingFlags.Static | BindingFlags.NonPublic);
+            try
+            {
+                Check(keep != null, "log keepDays seam exists");
+                int before = (int)keep.GetValue(null);
+                try
+                {
+                    File.WriteAllText(path, "{\"control\":{\"strategy\":\"temp2\"},\"logging\":{\"keepDays\":30}}", Encoding.UTF8);
+                    Controller ctl = new Controller(new AppConfig(path));
+                    ctl.ReloadConfig();
+                    Check((int)keep.GetValue(null) == 30, "logging.keepDays change applies immediately on reload");
+                    ctl.StopSilent();
+                }
+                finally { keep.SetValue(null, before); }
+            }
+            finally { try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { } }
+        }
+
+        private static void TestSettingsStatusResetsAfterEdit()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "PurifierControlOpenTests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            Controller ctl = null;
+            try
+            {
+                string cfgPath = Path.Combine(dir, "config.json");
+                File.WriteAllText(cfgPath,
+                    "{\"control\":{\"strategy\":\"temp2\",\"tempOnC\":68,\"tempOffC\":64}," +
+                    "\"lifecycle\":{\"powerOffAtShutdown\":true,\"retryIntervalSec\":30},\"logging\":{\"keepDays\":14}}", Encoding.UTF8);
+                AppConfig cfg = new AppConfig(cfgPath);
+                ctl = new Controller(cfg);
+                CredentialStore store = new CredentialStore(Path.Combine(dir, "credentials.dat"));
+                using (SettingsForm form = new SettingsForm(cfg, ctl, store, new ConnectionTester(), UiCompactPalette.Light, 1))
+                {
+                    Check(form.SaveAdvancedSettings() && form.AdvancedStatusLabel.Text.Contains("已保存"), "save shows success status");
+                    form.RetryIntervalBox.Value = 44m;
+                    Check(!form.AdvancedStatusLabel.Text.Contains("已保存") && form.AdvancedStatusLabel.Text.Contains("未保存"),
+                        "editing after save clears the stale success hint");
+                }
+            }
+            finally
+            {
+                if (ctl != null) ctl.StopSilent();
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        }
+
+        private static void TestMainWindowAccessibilitySummary()
+        {
+            DateTime now = new DateTime(2026, 12, 30, 12, 0, 0);
+            ControllerSnapshot s = new ControllerSnapshot();
+            s.Online = true; s.State = PurifierState.Cool; s.SlowTemp = 62.0;
+            s.LastStatus = new Dictionary<string, object>();
+            s.LastStatus["power"] = "on"; s.LastStatus["mode"] = "favorite"; s.LastStatus["favorite_level"] = 6;
+            s.StatusAgeSeconds = 0;
+            UiCompactState st = UiCompactState.Build(s, now);
+            using (UiCompactForm form = new UiCompactForm())
+            {
+                form.UpdateState(st);
+                string desc = form.AccessibleDescription ?? "";
+                Check(desc.Contains("62°"), "form accessible description includes the CPU temperature");
+                Check(desc.Contains("6 档"), "form accessible description includes the current level");
+                Check(desc.Contains("最爱模式"), "form accessible description includes the current mode");
+                Check(form.FavoriteButton.AccessibleDescription != null && form.FavoriteButton.AccessibleDescription.Contains("已选中"),
+                    "selected mode button exposes its selected state");
+                Check(form.SleepButton.AccessibleDescription != null && !form.SleepButton.AccessibleDescription.Contains("已选中"),
+                    "unselected mode button does not claim selection");
+                Check(form.LevelSlider.AccessibleName != null && form.LevelSlider.AccessibleName.Contains("6 档"),
+                    "level slider accessible name reports the current level");
+            }
+        }
+
+        private static void TestConfirmAndDetailsAccessibility()
+        {
+            using (UiConfirmDialog dlg = new UiConfirmDialog("解除绑定确认", "解除绑定会删除本机保存的设备地址和令牌。", false, true))
+            {
+                string desc = dlg.AccessibilityObject.Description ?? "";
+                Check(desc.Contains("解除绑定会删除本机保存的设备地址和令牌"), "confirm dialog exposes its message to assistive technology");
+            }
+            UiMainView v = new UiMainView();
+            v.StrategyText = "两态温控"; v.OnlineText = "在线"; v.CpuTempText = "62.4"; v.CpuLoadText = "27"; v.GearText = "6 档";
+            using (UiDetailsDialog details = new UiDetailsDialog(v))
+            {
+                string desc = details.AccessibilityObject.Description ?? "";
+                Check(desc.Contains("两态温控") && desc.Contains("62.4") && desc.Contains("6 档"),
+                    "details dialog exposes its snapshot content to assistive technology");
+            }
+        }
+
+        private static void TestGameSubviewsKeepStateOnDismissAndEscape()
+        {
+            using (UiCompactForm form = new UiCompactForm())
+            {
+                MethodInfo keyDown = typeof(UiCompactForm).GetMethod("OnKeyDown", BindingFlags.Instance | BindingFlags.NonPublic);
+                Check(keyDown != null, "compact form key handler seam exists");
+                form.ShowGameListView();
+                form.ShowAddGameView();
+                form.ProcessBox.Text = "note.exe";
+                form.DisplayBox.Text = "Note";
+                form.ShowPickProcessView();
+                Check(form.View == UiCompactView.PickProcess, "picker opened from the add view");
+
+                keyDown.Invoke(form, new object[] { new KeyEventArgs(Keys.Escape) });
+                Check(form.View == UiCompactView.AddGame && form.ProcessBox.Text == "note.exe" && form.DisplayBox.Text == "Note",
+                    "escape returns from the picker to the add form without losing input");
+
+                form.Dismiss();
+                Check(form.View == UiCompactView.AddGame && form.ProcessBox.Text == "note.exe" && form.DisplayBox.Text == "Note",
+                    "dismissing a subview keeps the view and the typed input");
+
+                keyDown.Invoke(form, new object[] { new KeyEventArgs(Keys.Escape) });
+                Check(form.View == UiCompactView.GameList, "escape returns from the add form to the game list");
+                keyDown.Invoke(form, new object[] { new KeyEventArgs(Keys.Escape) });
+                Check(form.View == UiCompactView.Control, "escape returns from the game list to the control view");
+
+                form.ShowGameListView();
+                form.ShowAddGameView();
+                form.ProcessBox.Text = "keep.exe";
+                form.Dismiss();
+                Check(form.View == UiCompactView.AddGame && form.ProcessBox.Text == "keep.exe",
+                    "subview stays intact after dismiss");
+            }
+        }
+
+        private static void TestShowMainKeepsGameSubview()
+        {
+            string path = TempFile("config.json");
+            try
+            {
+                File.WriteAllText(path, "{}", Encoding.UTF8);
+                AppConfig cfg = new AppConfig(path);
+                Controller ctl = new Controller(cfg);
+                AppUi ui = new AppUi(ctl, cfg, Path.GetDirectoryName(path), "test", null);
+                try
+                {
+                    ui.ShowMain();
+                    FieldInfo formField = typeof(AppUi).GetField("_form", BindingFlags.Instance | BindingFlags.NonPublic);
+                    Check(formField != null, "app ui form seam exists");
+                    UiCompactForm form = (UiCompactForm)formField.GetValue(ui);
+                    form.ShowGameListView();
+                    form.ShowAddGameView();
+                    form.ProcessBox.Text = "x.exe";
+                    form.Dismiss();
+                    ui.ShowMain();
+                    Check(form.View == UiCompactView.AddGame && form.ProcessBox.Text == "x.exe",
+                        "show main keeps a preserved game subview instead of resetting to control");
+                }
+                finally { ui.Dispose(); ctl.StopSilent(); }
+            }
+            finally { try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { } }
+        }
+
+        private static void TestCurveChartKeyboardSelectsPoints()
+        {
+            using (TempCurveChart chart = new TempCurveChart(UiCompactPalette.Light))
+            {
+                chart.SetPoints(TempCurve.CreateDefaults());
+                MethodInfo key = typeof(Control).GetMethod("OnKeyDown", BindingFlags.Instance | BindingFlags.NonPublic);
+                Check(key != null, "curve keyboard seam exists");
+                Check(chart.SelectedIndex == 0, "curve chart starts on the first point");
+                key.Invoke(chart, new object[] { new KeyEventArgs(Keys.PageDown) });
+                Check(chart.SelectedIndex == 1, "PageDown selects the next curve point");
+                key.Invoke(chart, new object[] { new KeyEventArgs(Keys.Right) });
+                Check(chart.Points[1].Level == 3, "arrow keys move the newly selected curve point");
+                Check(chart.AccessibleDescription != null && chart.AccessibleDescription.Contains("第 2 点") && chart.AccessibleDescription.Contains("60"),
+                    "curve accessibility follows the selected point");
+                key.Invoke(chart, new object[] { new KeyEventArgs(Keys.PageUp) });
+                Check(chart.SelectedIndex == 0, "PageUp selects the previous curve point");
+                key.Invoke(chart, new object[] { new KeyEventArgs(Keys.PageUp) });
+                Check(chart.SelectedIndex == 0, "selection clamps at the first point");
+                for (int i = 0; i < 5; i++) key.Invoke(chart, new object[] { new KeyEventArgs(Keys.PageDown) });
+                Check(chart.SelectedIndex == 3, "selection clamps at the last point");
+            }
+        }
+
+        private static void TestCompactFormSkipsUnchangedState()
+        {
+            DateTime now = new DateTime(2026, 12, 30, 12, 0, 0);
+            ControllerSnapshot s = new ControllerSnapshot();
+            s.Online = true; s.State = PurifierState.Cool; s.SlowTemp = 63.4;
+            s.LastStatus = new Dictionary<string, object>();
+            s.LastStatus["power"] = "on"; s.LastStatus["mode"] = "auto"; s.LastStatus["favorite_level"] = 9;
+            s.StatusAgeSeconds = 0;
+            using (UiCompactForm form = new UiCompactForm())
+            {
+                FieldInfo stateField = typeof(UiCompactForm).GetField("_state", BindingFlags.Instance | BindingFlags.NonPublic);
+                Check(stateField != null, "compact form state seam exists");
+                form.UpdateState(s, now);
+                object applied = stateField.GetValue(form);
+                Check(applied != null, "compact form stores the first state");
+                form.UpdateState(s, now);
+                Check(object.ReferenceEquals(stateField.GetValue(form), applied), "unchanged snapshot state is not re-applied");
+                s.SlowTemp = 70.0;
+                form.UpdateState(s, now);
+                Check(!object.ReferenceEquals(stateField.GetValue(form), applied), "changed snapshot state is re-applied");
+            }
+        }
+
+        private static void TestThemeLookupsAreCached()
+        {
+            FieldInfo paletteCache = typeof(UiCompactPalette).GetField("_appsLightThemeCache", BindingFlags.Static | BindingFlags.NonPublic);
+            Check(paletteCache != null, "palette theme cache seam exists");
+            UiCompactPalette.InvalidateThemeCache();
+            bool actual = UiCompactPalette.ReadAppsLightTheme();
+            paletteCache.SetValue(null, actual ? 0 : 1);
+            Check(UiCompactPalette.ReadAppsLightTheme() == !actual, "app theme lookup is served from the cache");
+            UiCompactPalette.InvalidateThemeCache();
+            Check(UiCompactPalette.ReadAppsLightTheme() == actual, "invalidating the theme cache re-reads the system setting");
+
+            FieldInfo trayCache = typeof(UiTrayIconRenderer).GetField("_lightTaskbarCache", BindingFlags.Static | BindingFlags.NonPublic);
+            Check(trayCache != null, "tray theme cache seam exists");
+            UiTrayIconRenderer.InvalidateThemeCache();
+            bool taskbar = UiTrayIconRenderer.IsLightTaskbar();
+            trayCache.SetValue(null, taskbar ? 0 : 1);
+            Check(UiTrayIconRenderer.IsLightTaskbar() == !taskbar, "taskbar theme lookup is served from the cache");
+            UiTrayIconRenderer.InvalidateThemeCache();
+            Check(UiTrayIconRenderer.IsLightTaskbar() == taskbar, "invalidating the taskbar cache re-reads the system setting");
+        }
+
+        private static void TestFontFamiliesEnumeratedOnce()
+        {
+            string uiKitFile = FindRepoFile(Path.Combine("src", "UiKit.cs"));
+            if (uiKitFile != null)
+            {
+                string text = File.ReadAllText(uiKitFile, Encoding.UTF8);
+                int count = Regex.Matches(text, "new InstalledFontCollection\\(\\)").Count;
+                Check(count == 1, "installed fonts are enumerated only once");
+            }
+            Check(!string.IsNullOrEmpty(UiTheme.Font(10f, FontStyle.Regular).FontFamily.Name), "theme fonts still resolve after single enumeration");
+        }
+
+        private static bool IsRegionDisposed(Region region)
+        {
+            using (Bitmap bmp = new Bitmap(4, 4))
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                try { region.GetBounds(g); return false; }
+                catch (ArgumentException) { return true; }
+                catch (ObjectDisposedException) { return true; }
+            }
+        }
+
+        private static void TestFormDisposeReleasesRegion()
+        {
+            UiCompactForm form = new UiCompactForm();
+            Region r1 = new Region(new Rectangle(0, 0, 10, 10));
+            form.Region = r1;
+            form.Dispose();
+            Check(IsRegionDisposed(r1), "compact form dispose releases its Region");
+
+            UiCompactTrayMenuForm menu = new UiCompactTrayMenuForm();
+            Region r2 = new Region(new Rectangle(0, 0, 10, 10));
+            menu.Region = r2;
+            menu.Dispose();
+            Check(IsRegionDisposed(r2), "tray menu dispose releases its Region");
+
+            UiDetailsDialog details = new UiDetailsDialog(new UiMainView());
+            Region r3 = new Region(new Rectangle(0, 0, 10, 10));
+            details.Region = r3;
+            details.Dispose();
+            Check(IsRegionDisposed(r3), "details dialog dispose releases its Region");
+        }
+
+        private static void TestCompactStateStructuredFields()
+        {
+            DateTime now = new DateTime(2026, 12, 30, 12, 0, 0);
+            ControllerSnapshot s = new ControllerSnapshot();
+            s.Online = true;
+            s.State = PurifierState.Cool;
+            s.SlowTemp = 63.4;
+            s.LastStatus = new Dictionary<string, object>();
+            s.LastStatus["power"] = "on";
+            s.LastStatus["mode"] = "auto";
+            s.LastStatus["favorite_level"] = 9;
+            s.LastStatus["aqi"] = 18;
+            s.LastStatus["temp_dec"] = "246";
+            s.LastStatus["humidity"] = "45";
+            s.LastStatus["filter1_life"] = 82;
+            s.LastStatus["f1_hour"] = 3500;
+            s.StatusAgeSeconds = 0;
+            UiCompactState st = UiCompactState.Build(s, now);
+            Check(st.Tone == UiCompactTone.Accent && !st.Paused && !st.Boosting && !st.GameLocked,
+                "healthy auto state exposes structured accent tone flags");
+            Check(st.Pm25Value == "18 优" && st.RoomValue == "24.6°C" && st.HumidityValue == "45%" &&
+                  st.FilterValue == "82%" && st.FilterDays == 119,
+                "structured metric values are exposed without parsing display text");
+
+            s.IsPaused = true; s.HoldUntil = now.AddMinutes(25);
+            st = UiCompactState.Build(s, now);
+            Check(st.Paused && st.RemainMinutes == 25 && st.Tone == UiCompactTone.Accent, "paused state exposes structured remain minutes");
+
+            s.IsPaused = false; s.HoldUntil = DateTime.MinValue;
+            s.IsBoosting = true; s.BoostUntil = now.AddMinutes(10);
+            st = UiCompactState.Build(s, now);
+            Check(st.Boosting && st.RemainMinutes == 10 && st.Tone == UiCompactTone.Warning, "boosting state exposes warning tone and remain minutes");
+
+            using (UiCompactForm form = new UiCompactForm())
+            {
+                form.UpdateState(st);
+                MethodInfo capsule = typeof(UiCompactForm).GetMethod("CapsuleText", BindingFlags.Instance | BindingFlags.NonPublic);
+                FieldInfo tone = typeof(UiCompactForm).GetField("_toneSolid", BindingFlags.Instance | BindingFlags.NonPublic);
+                Check(capsule != null && tone != null, "compact form tone and capsule seams exist");
+                string capsuleBefore = (string)capsule.Invoke(form, null);
+                Color toneBefore = (Color)tone.GetValue(form);
+                st.ControlText = "自动温控中";
+                st.ControlDetail = "改写的文案";
+                form.UpdateState(st);
+                Check((string)capsule.Invoke(form, null) == "强风 · 10分" && capsuleBefore == "强风 · 10分", "capsule text no longer depends on display copy");
+                Check(toneBefore.ToArgb() == ((Color)tone.GetValue(form)).ToArgb(), "tone no longer depends on display copy");
+            }
+
+            s.IsBoosting = false; s.BoostUntil = DateTime.MinValue;
+            s.GameActive = true; s.GameName = "Test Game";
+            st = UiCompactState.Build(s, now);
+            Check(st.GameLocked && st.Tone == UiCompactTone.GameLock, "game lock exposes structured game-lock tone");
+
+            s.GameActive = false; s.GameName = null;
+            s.Online = false;
+            st = UiCompactState.Build(s, now);
+            Check(st.Tone == UiCompactTone.Error, "offline state exposes structured error tone");
+        }
+
+        private static void TestGameDetectorScanDoesNotBlockSnapshot()
+        {
+            string path = TempFile("config.json");
+            try
+            {
+                File.WriteAllText(path, "{}", Encoding.UTF8);
+                AppConfig gdCfg = new AppConfig(path);
+                List<GameRule> gdRules = new List<GameRule>();
+                gdRules.Add(GameRuleCodec.CreateRule("nonexistent-game-xyz.exe", "", true, 6));
+                string gdError;
+                GameRuleCodec.SaveTransactional(gdCfg, gdRules, true, out gdError);
+                GameDetector gd = new GameDetector();
+                gd.Configure(gdCfg);
+                ManualResetEventSlim inScan = new ManualResetEventSlim(false);
+                ManualResetEventSlim release = new ManualResetEventSlim(false);
+                GameDetector.ProcessScanHook = delegate { inScan.Set(); release.Wait(3000); };
+                try
+                {
+                    Thread scanner = new Thread(delegate() { gd.Check(); });
+                    scanner.IsBackground = true;
+                    scanner.Start();
+                    Check(inScan.Wait(3000), "game detector entered the process scan");
+                    Stopwatch waitSw = Stopwatch.StartNew();
+                    string[] running = gd.RunningProcesses;
+                    waitSw.Stop();
+                    Check(waitSw.ElapsedMilliseconds < 1000, "RunningProcesses does not wait for an in-progress process scan");
+                    Check(running != null, "RunningProcesses returns a snapshot while scanning");
+                    release.Set();
+                    Check(scanner.Join(3000), "game detector scan finishes");
+                }
+                finally { GameDetector.ProcessScanHook = null; release.Set(); }
+            }
+            finally { try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { } }
+        }
+
+        private static void TestSensorProbeBackoff()
+        {
+            Check(Sensors.CpuProbeBackoffSeconds(false) >= 300 && Sensors.CpuProbeBackoffSeconds(false) <= 600,
+                "missing thermal counters back off five to ten minutes");
+            Check(Sensors.CpuProbeBackoffSeconds(true) <= 60, "existing thermal counters keep a short retry delay");
+            double successDelay = Sensors.NextSmiProbeAt(1000, true) - 1000;
+            double failDelay = Sensors.NextSmiProbeAt(1000, false) - 1000;
+            Check(successDelay >= 30 && successDelay <= 60, "successful nvidia-smi fallback probes back off 30-60 seconds");
+            Check(failDelay >= 30 && failDelay <= 60, "failed nvidia-smi fallback probes back off 30-60 seconds");
+            string sensorsFile = FindRepoFile(Path.Combine("src", "Sensors.cs"));
+            if (sensorsFile != null)
+            {
+                string text = File.ReadAllText(sensorsFile, Encoding.UTF8);
+                Check(!text.Contains("_smiBackoffAt = 0;"), "nvidia-smi success no longer resets the probe backoff to zero");
+            }
+        }
+
+        private static void TestAppLogRedactionCoversRedirectedPaths()
+        {
+            string user = Environment.UserName;
+            string redirected = "D:\\Profiles\\" + user + "\\PurifierControlOpen\\config.json";
+            string unc = "\\\\fileserver\\users\\" + user + "\\share\\log.txt";
+            string r1 = AppLog.Redact("failed " + redirected);
+            Check(!r1.Contains(user), "redirected profile path hides the user name");
+            string r2 = AppLog.Redact("failed " + unc);
+            Check(!r2.Contains(user), "UNC path hides the user name");
+            string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string r3 = AppLog.Redact("failed " + profile + "\\x.txt");
+            Check(profile.Length == 0 || r3.Contains("%USERPROFILE%"), "profile directory is replaced with placeholder");
+        }
+
+        private static void TestConfigSaveErrorOmitsFullPath()
+        {
+            string path = TempFile("config.json");
+            try
+            {
+                File.WriteAllText(path, "{\"keep\":\"yes\"}", Encoding.UTF8);
+                AppConfig cfg;
+                using (FileStream hold = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    cfg = new AppConfig(path);
+                }
+                string message = null;
+                try { cfg.Save(); } catch (InvalidOperationException ex) { message = ex.Message; }
+                Check(message != null && !message.Contains("config.json") && !message.Contains(Path.GetDirectoryName(path)),
+                    "save refusal message does not embed the full config path");
+            }
+            finally { try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { } }
+        }
+
+        private static void TestAbandonedMutexIsTreatedAsOwned()
+        {
+            using (Mutex m = new Mutex(false, "Local\\PurifierControlOpen_TestAbandon_" + Guid.NewGuid().ToString("N")))
+            {
+                Thread owner = new Thread(delegate() { m.WaitOne(); });
+                owner.Start();
+                owner.Join();
+                bool owned = Program.AcquireSingleInstanceMutex(m);
+                Check(owned, "abandoned mutex counts as acquired instead of a second instance");
+                if (owned) Program.ReleaseMutexQuietly(m);
+            }
+        }
+
+        private static void TestReleaseMutexAllowsNewOwner()
+        {
+            using (Mutex m = new Mutex(false, "Local\\PurifierControlOpen_TestRelease_" + Guid.NewGuid().ToString("N")))
+            {
+                Check(Program.AcquireSingleInstanceMutex(m), "first instance acquires the mutex");
+                int before = 0;
+                Thread blocked = new Thread(delegate() { before = m.WaitOne(0, false) ? 1 : 0; if (before == 1) m.ReleaseMutex(); });
+                blocked.Start(); blocked.Join();
+                Check(before == 0, "second instance is blocked while the first owns the mutex");
+                Program.ReleaseMutexQuietly(m);
+                int after = 0;
+                Thread next = new Thread(delegate() { after = m.WaitOne(0, false) ? 1 : 0; if (after == 1) m.ReleaseMutex(); });
+                next.Start(); next.Join();
+                Check(after == 1, "released mutex can be acquired by a new instance");
+            }
+        }
+
+        private static void TestControllerUsesMonotonicDeadlines()
+        {
+            Type t = typeof(Controller);
+            string[] fields = { "_lastApplyAt", "_lastConnectAttempt", "_lastDiscoverAt", "_lastOfflineLogAt", "_lastNoTempWarnAt", "_lastTsRefresh", "_startedAt", "_offlineSince", "_lastDebugStatusAt", "_lastShadowLogAt", "_manualConfirmSince", "_lastManualAttemptAt", "_lastManualErrorAt", "HoldUntil", "BoostUntil", "ManualSuppressUntil" };
+            for (int i = 0; i < fields.Length; i++)
+            {
+                FieldInfo f = t.GetField(fields[i], BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                Check(f != null && f.FieldType == typeof(double), fields[i] + " is a monotonic double deadline");
+            }
+            FieldInfo gc = typeof(PolicyEngine).GetField("GameCooldownUntil", BindingFlags.Instance | BindingFlags.Public);
+            Check(gc != null && gc.FieldType == typeof(double), "policy game cooldown uses monotonic seconds");
+            FieldInfo last = typeof(PolicyEngine).GetField("LastDecisionAt", BindingFlags.Instance | BindingFlags.Public);
+            Check(last != null && last.FieldType == typeof(double), "policy decision interval uses monotonic seconds");
+        }
+
+        private static void TestMonotonicDeadlinesFollowInjectedClock()
+        {
+            string path = TempFile("config.json");
+            double fake = 5000.0;
+            PolicyEngine.MonotonicSecOverride = delegate { return fake; };
+            try
+            {
+                File.WriteAllText(path, "{\"control\":{\"strategy\":\"temp2\",\"sampleIntervalSec\":1,\"gameCooldownSec\":10}}", Encoding.UTF8);
+                Controller ctl = new Controller(new AppConfig(path));
+                MethodInfo apply = typeof(Controller).GetMethod("ApplyQueuedCommands", BindingFlags.Instance | BindingFlags.NonPublic);
+                ctl.PauseMinutes(10);
+                apply.Invoke(ctl, null);
+                Check(ctl.GetSnapshot().IsPaused, "pause starts on the injected monotonic clock");
+                fake += 601;
+                Check(!ctl.GetSnapshot().IsPaused, "pause expiry follows the monotonic clock, not the wall clock");
+                ctl.BoostMinutes(5);
+                apply.Invoke(ctl, null);
+                Check(ctl.GetSnapshot().IsBoosting, "boost starts on the injected monotonic clock");
+                fake += 301;
+                Check(!ctl.GetSnapshot().IsBoosting, "boost expiry follows the monotonic clock");
+
+                PolicyEngine policy = new PolicyEngine();
+                AppConfig cfg = new AppConfig(path);
+                policy.DecideTwoState(cfg, 70, 70, 20, 10, "cs2.exe");
+                Check(policy.GameCooldownUntil > fake && policy.GameCooldownUntil <= fake + 10.001, "game cooldown is a monotonic deadline");
+                fake += 11;
+                Check(!(fake < policy.GameCooldownUntil), "game cooldown is expired on the monotonic clock");
+            }
+            finally
+            {
+                PolicyEngine.MonotonicSecOverride = null;
+                try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { }
+            }
+        }
+
+        private static void TestConfigNumericValueValidation()
+        {
+            string path = TempFile("config.json");
+            try
+            {
+                File.WriteAllText(path,
+                    "{\"n\":{\"nan\":\"NaN\",\"inf\":\"Infinity\",\"ninf\":\"-Infinity\",\"ok\":12.5,\"huge\":1e30,\"tiny\":\"-1e30\"}}",
+                    Encoding.UTF8);
+                AppConfig cfg = new AppConfig(path);
+                Check(cfg.GetNum("n.nan", 7) == 7, "NaN config number falls back to default");
+                Check(cfg.GetNum("n.inf", 7) == 7 && cfg.GetNum("n.ninf", 7) == 7, "infinite config numbers fall back to default");
+                Check(cfg.GetNum("n.ok", 7) == 12.5, "finite config number still parses");
+                Check(cfg.GetInt("n.huge", 5) == 5 && cfg.GetInt("n.tiny", 5) == 5, "out-of-range config integers fall back to default");
+                Check(cfg.GetInt("n.nan", 5) == 5, "NaN config integer falls back to default");
+            }
+            finally { try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { } }
+        }
+
+        private static void TestCustomCurveRejectsNonFinite()
+        {
+            TempCurvePoint[] pts = TempCurve.CreateDefaults();
+            string error;
+            pts[1].TempC = double.NaN;
+            Check(!TempCurve.Validate(pts, out error), "NaN curve point is rejected by validation");
+            pts = TempCurve.CreateDefaults();
+            pts[0].TempC = double.PositiveInfinity;
+            Check(!TempCurve.Validate(pts, out error), "infinite curve point is rejected by validation");
+
+            string path = TempFile("config.json");
+            try
+            {
+                File.WriteAllText(path,
+                    "{\"control\":{\"customCurve\":[{\"temp\":\"NaN\",\"level\":1},{\"temp\":60,\"level\":2},{\"temp\":70,\"level\":4},{\"temp\":80,\"level\":8}]}}",
+                    Encoding.UTF8);
+                TempCurvePoint[] loaded = TempCurve.Load(new AppConfig(path));
+                bool anyBad = false;
+                for (int i = 0; i < loaded.Length; i++) if (double.IsNaN(loaded[i].TempC) || double.IsInfinity(loaded[i].TempC)) anyBad = true;
+                Check(!anyBad && loaded.Length == 3, "curve loader skips non-finite points");
+            }
+            finally { try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { } }
+        }
+
+        private static void TestHugeSampleIntervalDoesNotKillControlLoop()
+        {
+            string path = TempFile("config.json");
+            try
+            {
+                File.WriteAllText(path, "{\"control\":{\"strategy\":\"temp2\",\"sampleIntervalSec\":2147484}}", Encoding.UTF8);
+                Controller ctl = new Controller(new AppConfig(path));
+                try
+                {
+                    ctl.Start();
+                    Thread.Sleep(300);
+                    ctl.PauseMinutes(1);
+                    bool paused = false;
+                    for (int i = 0; i < 40 && !paused; i++)
+                    {
+                        Thread.Sleep(50);
+                        paused = ctl.GetSnapshot().IsPaused;
+                    }
+                    Check(paused, "huge sampleIntervalSec does not overflow the wait timeout and kill the control loop");
+                }
+                finally { ctl.StopSilent(); }
+            }
+            finally { try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { } }
+        }
+
+        private static void TestHiddenRefreshReloadsTransientConfig()
+        {
+            string path = TempFile("config.json");
+            try
+            {
+                File.WriteAllText(path, "{\"control\":{\"strategy\":\"temp2\",\"dryRun\":false}}", Encoding.UTF8);
+                AppConfig cfg;
+                using (FileStream hold = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    cfg = new AppConfig(path);
+                    Check(cfg.LoadWarning != null, "temporarily unreadable config warns and falls back");
+                }
+                Check(cfg.GetStr("control.strategy", "missing") == "missing", "unreadable config falls back to defaults until reload");
+                Controller ctl = new Controller(cfg);
+                try
+                {
+                    AppUi ui = new AppUi(ctl, cfg, Path.GetDirectoryName(path), "test", null);
+                    try
+                    {
+                        ui.Refresh();
+                        Check(cfg.GetStr("control.strategy", "missing") == "temp2", "hidden refresh reloads config once it becomes readable");
+                        Check(cfg.GetBool("control.dryRun", true) == false, "reloaded config values are applied");
+                    }
+                    finally { ui.Dispose(); }
+                }
+                finally { ctl.StopSilent(); }
+            }
+            finally { try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { } }
+        }
+
+        private static void TestSessionWatchConfirmedEndingOnly()
+        {
+            string program = FindRepoFile(Path.Combine("src", "Program.cs"));
+            string watch = FindRepoFile(Path.Combine("src", "SessionWatch.cs"));
+            if (program == null || watch == null) { Check(true, "source files not found from current directory"); return; }
+            string programText = File.ReadAllText(program, Encoding.UTF8);
+            Check(!programText.Contains("SystemEvents.SessionEnding") && !programText.Contains("TriggerPowerOff"),
+                "program does not power off during the session-ending query phase");
+            string watchText = File.ReadAllText(watch, Encoding.UTF8);
+            Check(watchText.Contains("if (!ending) return;") && watchText.Contains("TriggerPowerOff(\"WM_ENDSESSION\")"),
+                "only confirmed WM_ENDSESSION triggers power-off");
+            MethodInfo handle = typeof(SessionWatch).GetMethod("Handle", BindingFlags.Static | BindingFlags.NonPublic);
+            Check(handle != null, "session watch handle seam exists");
+            bool before = SessionWatch.SessionEnding;
+            handle.Invoke(null, new object[] { false });
+            Check(SessionWatch.SessionEnding == before, "unconfirmed session ending does not raise the shutdown flag");
+        }
+
+        private static void TestDeviceWriteGateSerializesShutdownPowerOff()
+        {
+            string logPath = TempFile("session-hook.log");
+            try
+            {
+                using (FakeDevice device = new FakeDevice("normal", 180))
+                {
+                    int done = 0;
+                    Thread worker = null;
+                    lock (MiIoClient.DeviceWriteGate)
+                    {
+                        worker = new Thread(delegate()
+                        {
+                            MiIoClient.SendPowerOffFast("127.0.0.1", FakeDevice.TokenHex, true, logPath, device.Port, FakeDevice.DeviceId);
+                            Volatile.Write(ref done, 1);
+                        });
+                        worker.IsBackground = true;
+                        worker.Start();
+                        Thread.Sleep(300);
+                        Check(Volatile.Read(ref done) == 0, "power-off waits for an in-flight device write");
+                    }
+                    Check(worker.Join(5000), "power-off completes after the device write gate is released");
+                    Check(Volatile.Read(ref done) == 1 && File.ReadAllText(logPath).Contains("power-off ok"),
+                        "power-off is sent after the device write gate is released");
+                }
+            }
+            finally { try { Directory.Delete(Path.GetDirectoryName(logPath), true); } catch { } }
+        }
+
+        private static void TestControllerWriteRespectsShutdownFence()
+        {
+            string path = TempFile("config.json");
+            try
+            {
+                File.WriteAllText(path, "{\"control\":{\"strategy\":\"temp2\",\"dryRun\":false}}", Encoding.UTF8);
+                using (FakeDevice device = new FakeDevice("normal", 180))
+                {
+                    MiIoClient client = new MiIoClient("127.0.0.1", FakeDevice.TokenHex, 180, device.Port);
+                    Check(client.Connect(), "shutdown fence handshake");
+                    Controller ctl = new Controller(new AppConfig(path));
+                    FieldInfo devField = typeof(Controller).GetField("_device", BindingFlags.Instance | BindingFlags.NonPublic);
+                    MethodInfo write = typeof(Controller).GetMethod("WriteDeviceState", BindingFlags.Instance | BindingFlags.NonPublic);
+                    Check(devField != null && write != null, "shutdown fence seams exist");
+                    devField.SetValue(ctl, client);
+                    ctl.Online = true;
+                    bool oldEnding = SessionWatch.SessionEnding;
+                    int requestsBefore = device.Requests;
+                    SessionWatch.SessionEnding = true;
+                    try
+                    {
+                        object r = write.Invoke(ctl, new object[] { PurifierState.Hot, 4 });
+                        Check(r is bool && !(bool)r, "device write is skipped once shutdown is confirmed");
+                        Check(device.Requests == requestsBefore, "no device packet is sent after the shutdown fence is raised");
+                    }
+                    finally { SessionWatch.SessionEnding = oldEnding; }
+                    ctl.StopSilent();
+                }
+            }
+            finally { try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { } }
+        }
+
+        private static void TestControllerStopTimeoutSingleLoop()
+        {
+            string path = TempFile("config.json");
+            try
+            {
+                File.WriteAllText(path, "{\"control\":{\"strategy\":\"temp2\",\"sampleIntervalSec\":1},\"lifecycle\":{\"retryIntervalSec\":30}}", Encoding.UTF8);
+                ManualResetEventSlim entered = new ManualResetEventSlim(false);
+                ManualResetEventSlim release = new ManualResetEventSlim(false);
+                int calls = 0;
+                Func<long, int, string> discover = delegate(long did, int ms)
+                {
+                    Interlocked.Increment(ref calls);
+                    entered.Set();
+                    release.Wait(5000);
+                    return null;
+                };
+                DeviceConnection connection = new DeviceConnection("192.0.2.10", "00112233445566778899aabbccddeeff", 7, "");
+                Controller ctl = new Controller(new AppConfig(path), connection, null, discover);
+                ctl.StopJoinTimeoutMs = 200;
+                FieldInfo startedAt = typeof(Controller).GetField("_startedAt", BindingFlags.Instance | BindingFlags.NonPublic);
+                FieldInfo offlineSince = typeof(Controller).GetField("_offlineSince", BindingFlags.Instance | BindingFlags.NonPublic);
+                FieldInfo lastDiscover = typeof(Controller).GetField("_lastDiscoverAt", BindingFlags.Instance | BindingFlags.NonPublic);
+                FieldInfo loopField = typeof(Controller).GetField("_loop", BindingFlags.Instance | BindingFlags.NonPublic);
+                Check(startedAt != null && offlineSince != null && lastDiscover != null && loopField != null, "control loop seams exist");
+                startedAt.SetValue(ctl, PolicyEngine.MonotonicSec() - 400);
+                offlineSince.SetValue(ctl, PolicyEngine.MonotonicSec() - 400);
+                ctl.Start();
+                Check(entered.Wait(3000), "control loop enters blocking rediscovery");
+                Stopwatch sw = Stopwatch.StartNew();
+                ctl.StopSilent();
+                sw.Stop();
+                Check(sw.ElapsedMilliseconds < 2000, "stop returns within bounded timeout while old loop is still busy");
+                ctl.Start();
+                Thread.Sleep(200);
+                Check(Volatile.Read(ref calls) == 1, "no second control loop starts while old loop is still stopping");
+                release.Set();
+                for (int i = 0; i < 120 && loopField.GetValue(ctl) != null; i++) Thread.Sleep(50);
+                Check(loopField.GetValue(ctl) == null, "old control loop exits after its blocking call returns");
+                lastDiscover.SetValue(ctl, double.NegativeInfinity);
+                ctl.ResumePendingStart();
+                bool restarted = false;
+                for (int i = 0; i < 60 && !restarted; i++)
+                {
+                    if (Volatile.Read(ref calls) >= 2) restarted = true;
+                    else Thread.Sleep(50);
+                }
+                Check(restarted, "pending start launches a new control loop after the old loop exits");
+                ctl.StopSilent();
+                for (int i = 0; i < 120 && loopField.GetValue(ctl) != null; i++) Thread.Sleep(50);
+                Check(loopField.GetValue(ctl) == null, "last control loop stops cleanly");
+            }
+            finally { try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { } }
+        }
+
+        private static void TestControllerCommandsWakeLoop()
+        {
+            string path = TempFile("config.json");
+            try
+            {
+                File.WriteAllText(path, "{\"control\":{\"strategy\":\"temp2\",\"sampleIntervalSec\":30}}", Encoding.UTF8);
+                Controller ctl = new Controller(new AppConfig(path));
+                try
+                {
+                    ctl.Start();
+                    Thread.Sleep(300);
+                    ctl.PauseMinutes(5);
+                    bool paused = false;
+                    for (int i = 0; i < 40 && !paused; i++)
+                    {
+                        Thread.Sleep(50);
+                        paused = ctl.GetSnapshot().IsPaused;
+                    }
+                    Check(paused, "pause command wakes the waiting control loop without waiting a full sample interval");
+                }
+                finally { ctl.StopSilent(); }
+            }
+            finally { try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { } }
+        }
+
+        private static void TestUpdateCheckParsing()
+        {
+            Check(UpdateCheck.IsNewerVersion("v1.0.1", "1.0.0"), "patch release is newer");
+            Check(!UpdateCheck.IsNewerVersion("v1.0.0", "1.0.0"), "same version is not newer");
+            Check(!UpdateCheck.IsNewerVersion("v0.9.9", "1.0.0"), "older version is not newer");
+            Check(UpdateCheck.IsNewerVersion("v1.10.0", "1.9.9"), "version parts compare numerically");
+            Check(UpdateCheck.IsNewerVersion("v2.0", "1.9.9"), "shorter tag is padded with zeros");
+            Check(!UpdateCheck.IsNewerVersion("not-a-version", "1.0.0") && !UpdateCheck.IsNewerVersion("", "1.0.0") && !UpdateCheck.IsNewerVersion(null, "1.0.0"),
+                "unparseable tags never report an update");
+            Check(!UpdateCheck.IsNewerVersion("v1.2.3.4", "1.0.0"), "four-part version is rejected");
+            Check(UpdateCheck.NormalizeVersion("v1.2.3-beta") == "1.2.3", "prerelease suffix is ignored for display");
+
+            string json = "{\"tag_name\":\"v1.2.3\",\"html_url\":\"https://github.com/zeling-summer/purifier-control-open/releases/tag/v1.2.3\"}";
+            UpdateInfo newer = UpdateCheck.ParseLatestRelease(json, "1.0.0");
+            Check(newer.Ok && newer.UpdateAvailable && newer.LatestVersion == "1.2.3", "latest release JSON reports a newer version");
+            Check(newer.ReleaseUrl == "https://github.com/zeling-summer/purifier-control-open/releases/tag/v1.2.3", "release url comes from html_url");
+            UpdateInfo same = UpdateCheck.ParseLatestRelease(json, "1.2.3");
+            Check(same.Ok && !same.UpdateAvailable, "same latest version is not an update");
+            UpdateInfo noTag = UpdateCheck.ParseLatestRelease("{\"html_url\":\"https://github.com/x\"}", "1.0.0");
+            Check(!noTag.Ok, "missing tag_name is a failed check");
+            UpdateInfo broken = UpdateCheck.ParseLatestRelease("not json", "1.0.0");
+            Check(!broken.Ok, "invalid JSON is a failed check");
+            UpdateInfo unsafeUrl = UpdateCheck.ParseLatestRelease("{\"tag_name\":\"v1.2.3\",\"html_url\":\"javascript:alert(1)\"}", "1.0.0");
+            Check(!unsafeUrl.Ok, "non-github release url is a failed check");
+            UpdateInfo noUrl = UpdateCheck.ParseLatestRelease("{\"tag_name\":\"v1.2.3\"}", "1.0.0");
+            Check(!noUrl.Ok, "missing html_url is a failed check");
+        }
+
+        private static void TestAutoUpdateCheckSchedule()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "PurifierControlOpenTests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            Action<string, Action<UpdateInfo>> previous = UpdateCheck.AsyncCheckHook;
+            int calls = 0;
+            try
+            {
+                UpdateCheck.AsyncCheckHook = delegate(string version, Action<UpdateInfo> done) { calls++; };
+                string onPath = Path.Combine(dir, "on.json");
+                File.WriteAllText(onPath, "{}", Encoding.UTF8);
+                AppConfig onCfg = new AppConfig(onPath);
+                Controller onCtl = new Controller(onCfg);
+                AppUi onUi = new AppUi(onCtl, onCfg, dir, "test", null);
+                try
+                {
+                    for (int i = 0; i < 14; i++) onUi.TickUpdateCheck();
+                    Check(calls == 0, "auto update check waits for the startup delay");
+                    onUi.TickUpdateCheck();
+                    Check(calls == 1, "auto update check triggers once after the countdown");
+                    for (int i = 0; i < 30; i++) onUi.TickUpdateCheck();
+                    Check(calls == 1, "auto update check does not repeat");
+                }
+                finally { onUi.Dispose(); onCtl.StopSilent(); }
+
+                calls = 0;
+                string offPath = Path.Combine(dir, "off.json");
+                File.WriteAllText(offPath, "{\"update\":{\"autoCheck\":false}}", Encoding.UTF8);
+                AppConfig offCfg = new AppConfig(offPath);
+                Controller offCtl = new Controller(offCfg);
+                AppUi offUi = new AppUi(offCtl, offCfg, dir, "test", null);
+                try
+                {
+                    for (int i = 0; i < 40; i++) offUi.TickUpdateCheck();
+                    Check(calls == 0, "update.autoCheck=false skips the automatic check");
+                }
+                finally { offUi.Dispose(); offCtl.StopSilent(); }
+            }
+            finally
+            {
+                UpdateCheck.AsyncCheckHook = previous;
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        }
+
+        private static void TestSettingsUpdateCheckButton()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "PurifierControlOpenTests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            Controller ctl = null;
+            try
+            {
+                string cfgPath = Path.Combine(dir, "config.json");
+                File.WriteAllText(cfgPath, "{}", Encoding.UTF8);
+                AppConfig cfg = new AppConfig(cfgPath);
+                ctl = new Controller(cfg);
+                CredentialStore store = new CredentialStore(Path.Combine(dir, "credentials.dat"));
+                using (SettingsForm form = new SettingsForm(cfg, ctl, store, new ConnectionTester(), UiCompactPalette.Light, 0))
+                {
+                    form.StartPosition = FormStartPosition.Manual;
+                    form.Location = new Point(-32000, -32000);
+                    form.ShowInTaskbar = false;
+                    form.Show();
+                    Application.DoEvents();
+                    Check(form.CheckUpdateButton != null && form.CheckUpdateButton.Text == "检查更新", "settings form exposes a check-update button");
+                    Check(form.CheckUpdateButton.Visible, "check-update button is visible on the connection tab");
+                    form.ShowTab(1);
+                    Application.DoEvents();
+                    Check(form.CheckUpdateButton.Visible, "check-update button stays visible on the advanced tab");
+                    Check(form.CheckUpdateButton.TabIndex < form.SaveButton.TabIndex && form.CheckUpdateButton.TabIndex < form.CloseButton.TabIndex,
+                        "check-update tab order comes before save and close");
+                }
+            }
+            finally
+            {
+                if (ctl != null) ctl.StopSilent();
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        }
+
         private sealed class FakeDevice : IDisposable
         {
             public const string TokenHex = "00112233445566778899aabbccddeeff";
-            private const long DeviceId = 0x12345678L;
+            public const long DeviceId = 0x12345678L;
             private readonly UdpClient _udp;
             private readonly Thread _thread;
             private readonly string _mode;
@@ -2139,6 +3709,8 @@ namespace MiPurifierNext.Tests
             private volatile bool _running;
             public volatile string LastMethod;
             public volatile string LastParams;
+            public volatile string FirstMethod;
+            public volatile bool SawWriteMethod;
             private int _requests;
 
             public int Port { get; private set; }
@@ -2183,12 +3755,16 @@ namespace MiPurifierNext.Tests
                                 try { Thread.Sleep(_timeoutMs * 3); Send(Response(id, ts, "[\"on\"]"), delayed); } catch { }
                             }).Start();
                         }
+                        else if (_mode == "normal" && LastMethod == "miIO.info") Send(Response(id, ts, "{\"model\":\"test.model\"}"), remote);
                         else if (_mode == "malformed" && n == 1) Send(new byte[48], remote);
-                        else if (_mode == "error" && n == 1) Send(ErrorResponse(id, ts), remote);
+                        else if (_mode == "error") Send(ErrorResponse(id, ts), remote);
                         else if (_mode == "garbage") Send(new byte[48], remote);
                         else if (_mode == "wrong") { Send(Response(id + 500, ts, "[\"off\"]"), remote); Send(Response(id, ts, "[\"on\"]"), remote); }
                         else if (_mode == "empty") Send(MiIoClient.BuildPacket("", _token, _key, _iv, DeviceId, ts), remote);
                         else if (_mode == "staleempty") { Send(MiIoClient.BuildPacket("", _token, _key, _iv, DeviceId, ts - 20), remote); Send(Response(id, ts, "[\"on\"]"), remote); }
+                        else if (_mode == "wrongdid") Send(ResponseWithDid(id, ts, "[\"on\"]", DeviceId + 1), remote);
+                        else if (_mode == "stalets") Send(Response(id, ts - 20, "[\"on\"]"), remote);
+                        else if (_mode == "sentstampminus1") Send(Response(id, ts - 1, "[\"on\"]"), remote);
                         else Send(Response(id, ts, "[\"on\"]"), remote);
                     }
                     catch (SocketException) { if (!_running) return; }
@@ -2200,6 +3776,11 @@ namespace MiPurifierNext.Tests
             private byte[] Response(int id, long ts, string result)
             {
                 return MiIoClient.BuildPacket("{\"id\":" + id.ToString() + ",\"result\":" + result + "}", _token, _key, _iv, DeviceId, ts);
+            }
+
+            private byte[] ResponseWithDid(int id, long ts, string result, long did)
+            {
+                return MiIoClient.BuildPacket("{\"id\":" + id.ToString() + ",\"result\":" + result + "}", _token, _key, _iv, did, ts);
             }
 
             private byte[] ErrorResponse(int id, long ts)
@@ -2227,7 +3808,12 @@ namespace MiPurifierNext.Tests
                     using (ICryptoTransform t = aes.CreateDecryptor()) plain = t.TransformFinalBlock(cipher, 0, cipher.Length);
                     string text = Encoding.UTF8.GetString(plain).Replace("\0", "").Trim();
                     Match method = Regex.Match(text, "\"method\"\\s*:\\s*\"([^\"]+)\"");
-                    if (method.Success) LastMethod = method.Groups[1].Value;
+                    if (method.Success)
+                    {
+                        LastMethod = method.Groups[1].Value;
+                        if (FirstMethod == null) FirstMethod = LastMethod;
+                        if (LastMethod.StartsWith("set_", StringComparison.Ordinal)) SawWriteMethod = true;
+                    }
                     Match pm = Regex.Match(text, "\"params\"\\s*:\\s*(\\[[^\\]]*\\])");
                     if (pm.Success) LastParams = pm.Groups[1].Value;
                     Match m = Regex.Match(text, "\"id\"\\s*:\\s*(\\d+)");

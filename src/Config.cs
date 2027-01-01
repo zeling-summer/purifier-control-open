@@ -30,10 +30,21 @@ namespace MiPurifierNext
 
         private static Dictionary<string, object> ParseRoot(string json)
         {
-            object obj = new JavaScriptSerializer().DeserializeObject(json);
+            object obj;
+            try { obj = new JavaScriptSerializer().DeserializeObject(json); }
+            catch { throw new FormatException("配置文件不是有效的 JSON。"); }
             Dictionary<string, object> root = obj as Dictionary<string, object>;
             if (root == null) throw new FormatException("配置根节点必须是 JSON 对象");
             return root;
+        }
+
+        private static string DescribeLoadError(Exception ex)
+        {
+            // 不透传解析器原文：错误信息可能带上 JSON 片段，写进日志/提示会泄露配置内容。
+            if (ex is FormatException) return ex.Message;
+            if (ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException)
+                return "文件暂时无法读取";
+            return "配置文件不是有效的 JSON。";
         }
 
         private static DateTime GetFileStamp(string path)
@@ -65,12 +76,12 @@ namespace MiPurifierNext
             if (IsTransientIoError(primaryError) && !(primaryError is FileNotFoundException) && !(primaryError is DirectoryNotFoundException))
             {
                 _primaryUnreadable = true;
-                warning = "配置文件暂时无法读取（稍后自动重试）：" + primaryError.Message;
+                warning = "配置文件暂时无法读取（稍后自动重试）：" + DescribeLoadError(primaryError);
                 return new Dictionary<string, object>();
             }
             _primaryValid = false;
 
-            StringBuilder note = new StringBuilder("配置文件读取失败：" + primaryError.Message);
+            StringBuilder note = new StringBuilder("配置文件读取失败：" + DescribeLoadError(primaryError));
             string invalid = FilePath + ".invalid";
             if (File.Exists(FilePath))
             {
@@ -138,7 +149,7 @@ namespace MiPurifierNext
                     firstTime = _failedStampUtc != stamp;
                     _failedStampUtc = stamp;
                 }
-                if (firstTime) error = "配置重新加载失败，继续使用当前配置：" + ex.Message;
+                if (firstTime) error = "配置重新加载失败，继续使用当前配置：" + DescribeLoadError(ex);
                 return false;
             }
         }
@@ -183,13 +194,18 @@ namespace MiPurifierNext
             object v = Get(path, def);
             if (v == null) return def;
             double d;
-            return double.TryParse(Convert.ToString(v, CultureInfo.InvariantCulture),
-                NumberStyles.Float, CultureInfo.InvariantCulture, out d) ? d : def;
+            if (!double.TryParse(Convert.ToString(v, CultureInfo.InvariantCulture),
+                NumberStyles.Float, CultureInfo.InvariantCulture, out d)) return def;
+            if (double.IsNaN(d) || double.IsInfinity(d)) return def;
+            return d;
         }
 
         public int GetInt(string path, int def)
         {
-            return (int)Math.Round(GetNum(path, def));
+            double d = Math.Round(GetNum(path, def));
+            if (double.IsNaN(d) || double.IsInfinity(d)) return def;
+            if (d > int.MaxValue || d < int.MinValue) return def;
+            return (int)d;
         }
 
         public bool GetBool(string path, bool def)
@@ -241,12 +257,51 @@ namespace MiPurifierNext
             }
         }
 
+        // 事务式提交：在配置副本上执行全部 Set，保存成功后替换内存配置；任何失败都保持原内存配置不变。
+        public bool TryCommit(Action<AppConfig> apply, out string error)
+        {
+            error = null;
+            if (apply == null) return true;
+            lock (_gate)
+            {
+                if (_primaryUnreadable)
+                {
+                    error = "配置文件尚未成功读取，已拒绝覆盖。";
+                    return false;
+                }
+                Dictionary<string, object> backup = _root;
+                Dictionary<string, object> working;
+                try
+                {
+                    working = ParseRoot(new JavaScriptSerializer().Serialize(_root));
+                }
+                catch (Exception ex)
+                {
+                    error = ex.Message;
+                    return false;
+                }
+                _root = working;
+                try
+                {
+                    apply(this);
+                    Save();
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    _root = backup;
+                    error = ex.Message;
+                    return false;
+                }
+            }
+        }
+
         public void Save()
         {
             lock (_gate)
             {
                 if (_primaryUnreadable)
-                    throw new InvalidOperationException("配置文件尚未成功读取，已拒绝覆盖：" + FilePath);
+                    throw new InvalidOperationException("配置文件尚未成功读取，已拒绝覆盖。");
                 string json = new JavaScriptSerializer().Serialize(_root);
                 string tmp = FilePath + ".tmp";
                 try

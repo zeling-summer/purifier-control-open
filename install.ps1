@@ -9,8 +9,8 @@
 )
 
 $ErrorActionPreference = "Stop"
-$appName = "净控开源版"
-$exeName = "净控开源版.exe"
+$appName = "净控"
+$exeName = "净控.exe"
 $appId = "PurifierControlOpen.Desktop.1"
 $sourceDir = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\')
 $localAppData = [Environment]::GetFolderPath('LocalApplicationData')
@@ -71,22 +71,86 @@ if (Test-Path -LiteralPath $targetExe -PathType Leaf) {
 New-Item -ItemType Directory -Path (Join-Path $installFull 'icons') -Force | Out-Null
 Copy-Item -LiteralPath $sourceExe -Destination $targetExe -Force
 Copy-Item -LiteralPath $sourceIcon -Destination (Join-Path $installFull 'icons\purifier-control-open.ico') -Force
-foreach ($name in @('uninstall.ps1', 'uninstall.cmd', 'README.md', 'README.en.md', 'LICENSE', 'config.example.json')) {
+foreach ($name in @('uninstall.ps1', 'uninstall.cmd', 'README.md', 'LICENSE', 'config.example.json')) {
     $source = Join-Path $sourceDir $name
     if (Test-Path -LiteralPath $source -PathType Leaf) {
         Copy-Item -LiteralPath $source -Destination (Join-Path $installFull $name) -Force
     }
 }
 
+# 连接帮助页引用 docs\getting-token.md / docs\connection-guide.md：安装后也要能读到这些说明。
+$sourceDocs = Join-Path $sourceDir 'docs'
+if (Test-Path -LiteralPath $sourceDocs -PathType Container) {
+    $targetDocs = Join-Path $installFull 'docs'
+    New-Item -ItemType Directory -Path $targetDocs -Force | Out-Null
+    foreach ($doc in @('connection-guide.md', 'getting-token.md', 'privacy.md', 'quick-start.md', 'supported-devices.md', 'troubleshooting.md')) {
+        $source = Join-Path $sourceDocs $doc
+        if (Test-Path -LiteralPath $source -PathType Leaf) {
+            Copy-Item -LiteralPath $source -Destination (Join-Path $targetDocs $doc) -Force
+        }
+    }
+    $sourceImages = Join-Path $sourceDocs 'images'
+    if (Test-Path -LiteralPath $sourceImages -PathType Container) {
+        $targetImages = Join-Path $targetDocs 'images'
+        New-Item -ItemType Directory -Path $targetImages -Force | Out-Null
+        foreach ($image in @('main-window.png', 'connection-wizard.png', 'connection-wizard-error.png', 'connection-guide.png', 'settings-connection.png', 'settings-advanced.png')) {
+            $source = Join-Path $sourceImages $image
+            if (Test-Path -LiteralPath $source -PathType Leaf) {
+                Copy-Item -LiteralPath $source -Destination (Join-Path $targetImages $image) -Force
+            }
+        }
+    }
+}
+
 if (-not ('PurifierControlOpen.ShortcutNative' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace PurifierControlOpen
 {
     public static class ShortcutNative
     {
+        [ComImport]
+        [Guid("00021401-0000-0000-C000-000000000046")]
+        private class ShellLink { }
+
+        [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IShellLinkW
+        {
+            void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cchMaxPath, IntPtr pfd, int fFlags);
+            void GetIDList(out IntPtr ppidl);
+            void SetIDList(IntPtr pidl);
+            void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszName, int cchMaxName);
+            void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+            void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszDir, int cchMaxPath);
+            void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
+            void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszArgs, int cchMaxPath);
+            void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
+            void GetHotkey(out short pwHotkey);
+            void SetHotkey(short wHotkey);
+            void GetShowCmd(out int piShowCmd);
+            void SetShowCmd(int iShowCmd);
+            void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszIconPath, int cchIconPath, out int piIcon);
+            void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
+            void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, int dwReserved);
+            void Resolve(IntPtr hwnd, int fFlags);
+            void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
+        }
+
+        [ComImport, Guid("0000010B-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IPersistFile
+        {
+            void GetClassID(out Guid pClassID);
+            [PreserveSig] int IsDirty();
+            void Load([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, uint dwMode);
+            void Save([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, [MarshalAs(UnmanagedType.Bool)] bool fRemember);
+            void SaveCompleted([MarshalAs(UnmanagedType.LPWStr)] string pszFileName);
+            void GetCurFile([MarshalAs(UnmanagedType.LPWStr)] out string ppszFileName);
+        }
+
         [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IPropertyStore
         {
@@ -128,7 +192,7 @@ namespace PurifierControlOpen
             finally { PropVariantClear(ref pv); }
         }
 
-        public static bool SetShortcutIdentity(string shortcutPath, string appId, string iconSpec)
+        private static bool SetShortcutIdentity(string shortcutPath, string appId, string iconSpec)
         {
             IPropertyStore store = null;
             try
@@ -143,36 +207,129 @@ namespace PurifierControlOpen
             catch { return false; }
             finally { if (store != null) { try { Marshal.ReleaseComObject(store); } catch { } } }
         }
+
+        public static string GetAppUserModelId(string shortcutPath)
+        {
+            IPropertyStore store = null;
+            try
+            {
+                Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+                SHGetPropertyStoreFromParsingName(shortcutPath, IntPtr.Zero, 2u, ref iid, out store);
+                PROPERTYKEY key = new PROPERTYKEY();
+                key.fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
+                key.pid = 5u;
+                PROPVARIANT pv;
+                store.GetValue(ref key, out pv);
+                try
+                {
+                    if (pv.vt == 31 && pv.ptr != IntPtr.Zero) return Marshal.PtrToStringUni(pv.ptr) ?? "";
+                    return "";
+                }
+                finally { PropVariantClear(ref pv); }
+            }
+            catch { return null; }
+            finally { if (store != null) { try { Marshal.ReleaseComObject(store); } catch { } } }
+        }
+
+        public static void CreateShortcut(
+            string shortcutPath,
+            string targetPath,
+            string arguments,
+            string workingDirectory,
+            string description,
+            string iconPath,
+            int iconIndex,
+            string appId)
+        {
+            if (string.IsNullOrWhiteSpace(shortcutPath)) throw new ArgumentException("快捷方式路径不能为空。");
+            if (string.IsNullOrWhiteSpace(targetPath)) throw new ArgumentException("快捷方式目标不能为空。");
+            string fullShortcut = Path.GetFullPath(shortcutPath);
+            string parent = Path.GetDirectoryName(fullShortcut);
+            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+            string tempPath = fullShortcut + "." + Guid.NewGuid().ToString("N") + ".tmp.lnk";
+            string backupPath = fullShortcut + "." + Guid.NewGuid().ToString("N") + ".bak";
+            bool hadOriginal = File.Exists(fullShortcut);
+            bool installed = false;
+            bool succeeded = false;
+            IShellLinkW link = null;
+            IPersistFile persist = null;
+            try
+            {
+                try
+                {
+                    link = (IShellLinkW)new ShellLink();
+                    persist = (IPersistFile)link;
+                    link.SetPath(targetPath);
+                    link.SetArguments(arguments ?? "");
+                    link.SetWorkingDirectory(workingDirectory ?? "");
+                    link.SetDescription(description ?? "");
+                    if (!string.IsNullOrEmpty(iconPath)) link.SetIconLocation(iconPath, iconIndex);
+                    persist.Save(tempPath, true);
+                }
+                finally
+                {
+                    if (persist != null) { try { Marshal.ReleaseComObject(persist); } catch { } }
+                    if (link != null) { try { Marshal.ReleaseComObject(link); } catch { } }
+                }
+                if (hadOriginal) File.Replace(tempPath, fullShortcut, backupPath, true);
+                else File.Move(tempPath, fullShortcut);
+                installed = true;
+                string iconSpec = string.IsNullOrEmpty(iconPath) ? "" : iconPath + "," + iconIndex;
+                if (!SetShortcutIdentity(fullShortcut, appId, iconSpec))
+                    throw new InvalidOperationException("无法写入快捷方式身份。");
+                succeeded = true;
+            }
+            catch
+            {
+                if (installed)
+                {
+                    try { if (File.Exists(fullShortcut)) File.Delete(fullShortcut); } catch { }
+                    if (hadOriginal && File.Exists(backupPath)) { try { File.Move(backupPath, fullShortcut); } catch { } }
+                }
+                throw;
+            }
+            finally
+            {
+                if (File.Exists(tempPath)) { try { File.Delete(tempPath); } catch { } }
+                if (succeeded && File.Exists(backupPath)) { try { File.Delete(backupPath); } catch { } }
+            }
+        }
     }
 }
 '@
 }
-
 $iconTarget = Join-Path $installFull 'icons\purifier-control-open.ico'
 $iconSpec = $iconTarget + ',0'
 
-function New-ShortcutLink([string]$linkPath, [string]$arguments, [string]$description) {
-    $parent = Split-Path -Parent $linkPath
-    if (-not [string]::IsNullOrWhiteSpace($parent) -and -not (Test-Path -LiteralPath $parent)) {
-        New-Item -ItemType Directory -Path $parent -Force | Out-Null
-    }
-    $shell = New-Object -ComObject WScript.Shell
-    $link = $shell.CreateShortcut($linkPath)
-    $link.TargetPath = $targetExe
-    $link.Arguments = $arguments
-    $link.WorkingDirectory = $installFull
-    $link.Description = $description
-    $link.IconLocation = $iconSpec
-    $link.Save()
-    if (-not [PurifierControlOpen.ShortcutNative]::SetShortcutIdentity($linkPath, $appId, $iconSpec)) {
-        throw "无法写入快捷方式身份：$linkPath"
-    }
+function Test-OtherAppShortcut([string]$linkPath) {
+    if (-not (Test-Path -LiteralPath $linkPath -PathType Leaf)) { return $false }
+    $existingId = $null
+    try { $existingId = [PurifierControlOpen.ShortcutNative]::GetAppUserModelId($linkPath) } catch { $existingId = $null }
+    # 同名的 净控.lnk 可能属于别的程序（例如作者私有的旧版净控）：读不到身份也按别人的处理，绝不覆盖。
+    return -not [string]::Equals([string]$existingId, $appId, [StringComparison]::Ordinal)
 }
 
-New-ShortcutLink (Join-Path $startMenuFull ($appName + '.lnk')) '' $appName
-if ($DesktopShortcut) { New-ShortcutLink (Join-Path $desktopFull ($appName + '.lnk')) '' $appName }
-if ($Autostart) { New-ShortcutLink (Join-Path $startupFull ($appName + '.lnk')) '-Hidden' ($appName + ' 开机自启') }
+function New-ShortcutLink([string]$linkPath, [string]$arguments, [string]$description) {
+    if (Test-OtherAppShortcut $linkPath) {
+        Write-Host ("同名快捷方式属于其他程序，未覆盖：{0}" -f $linkPath)
+        return $false
+    }
+    [PurifierControlOpen.ShortcutNative]::CreateShortcut(
+        $linkPath,
+        $targetExe,
+        $arguments,
+        $installFull,
+        $description,
+        $iconTarget,
+        0,
+        $appId)
+    return $true
+}
+$startMenuCreated = New-ShortcutLink (Join-Path $startMenuFull ($appName + '.lnk')) '' $appName
+if ($DesktopShortcut) { New-ShortcutLink (Join-Path $desktopFull ($appName + '.lnk')) '' $appName | Out-Null }
+if ($Autostart) { New-ShortcutLink (Join-Path $startupFull ($appName + '.lnk')) '-Hidden' ($appName + ' 开机自启') | Out-Null }
 
 Write-Host ("已安装 {0} 到 {1}" -f $appName, $installFull)
-Write-Host "开始菜单快捷方式已创建。用户数据目录未被修改。"
+if ($startMenuCreated) { Write-Host "开始菜单快捷方式已创建。用户数据目录未被修改。" }
+else { Write-Host "已保留不属于本程序的同名开始菜单快捷方式。用户数据目录未被修改。" }
 

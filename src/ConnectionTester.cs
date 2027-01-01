@@ -65,6 +65,21 @@ namespace MiPurifierNext
                         "设备无响应或无法连接。请检查地址、同一局域网、设备电源和 Windows 防火墙 UDP 54321。");
                 }
 
+                string model = "";
+                try
+                {
+                    Dictionary<string, object> info = client.Invoke("miIO.info", "[]");
+                    object rawResult;
+                    if (info != null && info.TryGetValue("result", out rawResult))
+                    {
+                        Dictionary<string, object> map = rawResult as Dictionary<string, object>;
+                        object rawModel;
+                        if (map != null && map.TryGetValue("model", out rawModel) && rawModel != null)
+                            model = Convert.ToString(rawModel);
+                    }
+                }
+                catch { }
+
                 try
                 {
                     client.GetProp(new string[] { "power" });
@@ -92,21 +107,6 @@ namespace MiPurifierNext
                     return ConnectionTestResult.Fail(ConnectionTestFailureKind.Device,
                         "设备已响应，但无法读取状态。请检查设备协议是否兼容。");
                 }
-
-                string model = "";
-                try
-                {
-                    Dictionary<string, object> info = client.Invoke("miIO.info", "[]");
-                    object rawResult;
-                    if (info != null && info.TryGetValue("result", out rawResult))
-                    {
-                        Dictionary<string, object> map = rawResult as Dictionary<string, object>;
-                        object rawModel;
-                        if (map != null && map.TryGetValue("model", out rawModel) && rawModel != null)
-                            model = Convert.ToString(rawModel);
-                    }
-                }
-                catch { }
 
                 return ConnectionTestResult.Ok(new DeviceConnection(normalizedAddress, normalizedToken, client.DeviceId, model));
             }

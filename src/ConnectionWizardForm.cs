@@ -23,10 +23,12 @@ namespace MiPurifierNext
         internal Label AddressErrorLabel { get; private set; }
         internal Label TokenErrorLabel { get; private set; }
         internal Label StatusLabel { get; private set; }
+        internal Button TokenHelpButton { get; private set; }
+        internal CheckBox RememberCheckBox { get; private set; }
         internal Button ConnectButton { get; private set; }
         internal Button LaterButton { get; private set; }
-        internal bool IsBusy { get { return _busy; } }
         public DeviceConnection Connection { get; private set; }
+        public bool RememberConnection { get { return RememberCheckBox != null && RememberCheckBox.Checked; } }
         public string InitialNotice { get; set; }
 
         public ConnectionWizardForm()
@@ -70,7 +72,7 @@ namespace MiPurifierNext
             ShowInTaskbar = true;
             AutoScaleDimensions = new SizeF(96f, 96f);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(580, 628);
+            ClientSize = new Size(580, 636);
             BackColor = _palette.Background;
             ForeColor = _palette.Text;
             Font = UiTheme.Font(12f, FontStyle.Regular);
@@ -80,7 +82,7 @@ namespace MiPurifierNext
             int width = 516;
 
             Controls.Add(NewLabel("连接净化器", left, 20, width, 34, UiTheme.Font(22f, FontStyle.Bold), _palette.Text));
-            Controls.Add(NewLabel("使用局域网地址和设备令牌完成连接。净控开源版不会询问或保存小米账号密码。",
+            Controls.Add(NewLabel("使用局域网地址和设备令牌完成连接。净控不会询问或保存小米账号密码。",
                 left, 56, width, 36, UiTheme.Font(12f, FontStyle.Regular), _palette.Muted));
 
             Panel divider = new Panel();
@@ -103,6 +105,9 @@ namespace MiPurifierNext
             DeviceList.BorderStyle = BorderStyle.FixedSingle;
             DeviceList.IntegralHeight = false;
             DeviceList.SelectionMode = SelectionMode.One;
+            DeviceList.DrawMode = DrawMode.OwnerDrawFixed;
+            DeviceList.ItemHeight = 28;
+            DeviceList.DrawItem += DeviceListDrawItem;
             DeviceList.AccessibleName = "发现的局域网设备";
             DeviceList.AccessibleDescription = "选择一台设备后自动填写地址，也可以手动修改下方地址";
             DeviceList.SelectedIndexChanged += delegate
@@ -130,7 +135,12 @@ namespace MiPurifierNext
             AddressErrorLabel.Visible = false;
             Controls.Add(AddressErrorLabel);
 
-            Controls.Add(NewLabel("设备令牌", left, 336, width, 20, UiTheme.Font(11.5f, FontStyle.Bold), _palette.Text));
+            Controls.Add(NewLabel("设备令牌", left, 336, width - 172, 20, UiTheme.Font(11.5f, FontStyle.Bold), _palette.Text));
+            TokenHelpButton = NewLinkButton("如何获取地址和令牌？", left + width - 164, 331, 164, 26);
+            TokenHelpButton.TabIndex = 3;
+            TokenHelpButton.AccessibleName = "查看获取设备地址和令牌的步骤";
+            TokenHelpButton.Click += delegate { ShowConnectionGuide(); };
+            Controls.Add(TokenHelpButton);
             TokenBox = NewTextBox(left, 358, width);
             TokenBox.UseSystemPasswordChar = true;
             TokenBox.MaxLength = 64;
@@ -162,21 +172,34 @@ namespace MiPurifierNext
             TokenErrorLabel.Visible = false;
             Controls.Add(TokenErrorLabel);
 
-            Controls.Add(NewLabel("连接测试成功前不会保存任何内容。本程序不提供在线账号登录或二维码授权。",
+            Controls.Add(NewLabel("测试成功前不保存；取消勾选则仅本次运行有效。不提供账号登录或二维码授权。",
                 left, 454, width, 20, UiTheme.Font(10.5f, FontStyle.Regular), _palette.Muted));
 
-            StatusLabel = NewLabel("", left, 480, width, 44, UiTheme.Font(11f, FontStyle.Regular), _palette.Muted);
+            RememberCheckBox = new CheckBox();
+            RememberCheckBox.Left = left; RememberCheckBox.Top = 478; RememberCheckBox.Width = width; RememberCheckBox.Height = 24;
+            RememberCheckBox.Text = "在本机记住此连接（Windows 当前用户加密）";
+            RememberCheckBox.Checked = true;
+            RememberCheckBox.Font = UiTheme.Font(10.5f, FontStyle.Regular);
+            RememberCheckBox.ForeColor = _palette.Text;
+            RememberCheckBox.BackColor = Color.Transparent;
+            RememberCheckBox.UseVisualStyleBackColor = false;
+            RememberCheckBox.UseMnemonic = false;
+            RememberCheckBox.AccessibleName = "在本机记住此连接";
+            RememberCheckBox.AccessibleDescription = "勾选时使用 Windows DPAPI 保存连接；取消后仅本次运行有效";
+            Controls.Add(RememberCheckBox);
+
+            StatusLabel = NewLabel("", left, 506, width, 40, UiTheme.Font(11f, FontStyle.Regular), _palette.Muted);
             StatusLabel.AccessibleRole = AccessibleRole.StaticText;
             Controls.Add(StatusLabel);
 
-            LaterButton = NewSecondaryButton("稍后设置", 248, 552, 108, 40);
-            LaterButton.TabIndex = 5;
+            LaterButton = NewSecondaryButton("稍后设置", 248, 564, 108, 40);
+            LaterButton.TabIndex = 7;
             LaterButton.DialogResult = DialogResult.Cancel;
             LaterButton.AccessibleName = "稍后设置";
             Controls.Add(LaterButton);
 
-            ConnectButton = NewPrimaryButton("测试并连接", 368, 552, 180, 40);
-            ConnectButton.TabIndex = 4;
+            ConnectButton = NewPrimaryButton("测试并连接", 368, 564, 180, 40);
+            ConnectButton.TabIndex = 6;
             ConnectButton.AccessibleName = "测试并连接";
             ConnectButton.Click += delegate { BeginConnectionTest(); };
             Controls.Add(ConnectButton);
@@ -185,13 +208,13 @@ namespace MiPurifierNext
             CancelButton = LaterButton;
             DeviceList.TabIndex = 0;
             AddressBox.TabIndex = 2;
-            TokenBox.TabIndex = 3;
+            TokenBox.TabIndex = 4;
+            RememberCheckBox.TabIndex = 5;
 
             if (!string.IsNullOrEmpty(InitialNotice))
                 SetStatus(InitialNotice, _palette.Error);
             UpdateDiscoveryControls();
         }
-
         internal void BeginDiscovery()
         {
             if (_discovering || _busy) return;
@@ -201,7 +224,7 @@ namespace MiPurifierNext
             ThreadPool.QueueUserWorkItem(delegate
             {
                 List<DiscoveryCandidate> found;
-                try { found = _discover(1200); }
+                try { found = _discover(1500); }
                 catch { found = new List<DiscoveryCandidate>(); }
                 if (found == null) found = new List<DiscoveryCandidate>();
                 try
@@ -245,9 +268,25 @@ namespace MiPurifierNext
             }
             else
             {
-                SetDiscoveryStatus("未自动发现设备，请在下方填写地址。", _palette.Muted);
+                SetDiscoveryStatus("未自动发现设备。可点“重新扫描”，或在下方手动填写地址。", _palette.Muted);
                 if (Visible && (AddressBox.Text ?? "").Trim().Length == 0) AddressBox.Focus();
             }
+        }
+
+        internal ConnectionGuideForm CreateConnectionGuide()
+        {
+            return new ConnectionGuideForm(_palette);
+        }
+
+        private void ShowConnectionGuide()
+        {
+            Hide();
+            try
+            {
+                using (ConnectionGuideForm guide = CreateConnectionGuide())
+                    guide.ShowDialog();
+            }
+            finally { Show(); }
         }
 
         internal bool PrepareTest(out string address, out string token)
@@ -307,7 +346,7 @@ namespace MiPurifierNext
             if (result != null && result.Success && result.Connection != null)
             {
                 Connection = result.Connection;
-                SetStatus("连接测试成功，正在保存。", _palette.StatusDot);
+                SetStatus(RememberConnection ? "连接测试成功，正在保存。" : "连接测试成功，仅本次运行有效。", _palette.StatusDot);
                 DialogResult = DialogResult.OK;
                 Close();
                 return;
@@ -322,12 +361,11 @@ namespace MiPurifierNext
             {
                 SetError(TokenErrorLabel, result.Message);
                 TokenBox.Focus();
+                TokenBox.SelectAll();
             }
             else
             {
                 SetStatus(result.Message, _palette.Error);
-                TokenBox.Focus();
-                TokenBox.SelectAll();
             }
         }
 
@@ -336,6 +374,8 @@ namespace MiPurifierNext
             _busy = busy;
             AddressBox.Enabled = !busy;
             TokenBox.Enabled = !busy;
+            TokenHelpButton.Enabled = !busy;
+            RememberCheckBox.Enabled = !busy;
             ConnectButton.Enabled = !busy;
             LaterButton.Enabled = !busy;
             ConnectButton.Text = busy ? "正在测试连接…" : "测试并连接";
@@ -430,26 +470,59 @@ namespace MiPurifierNext
 
         private Button NewPrimaryButton(string text, int left, int top, int width, int height)
         {
-            Button button = NewButton(text, left, top, width, height);
-            button.BackColor = _palette.IsLight ? Color.FromArgb(0x2E, 0x6F, 0x53) : _palette.StatusDot;
-            button.ForeColor = _palette.IsLight ? Color.White : Color.FromArgb(0x10, 0x26, 0x1B);
-            button.FlatAppearance.BorderColor = button.BackColor;
-            button.FlatAppearance.MouseOverBackColor = _palette.IsLight ? Color.FromArgb(0x25, 0x5C, 0x45) : Color.FromArgb(0x8C, 0xC5, 0xA5);
-            button.FlatAppearance.MouseDownBackColor = _palette.IsLight ? Color.FromArgb(0x1E, 0x4C, 0x39) : Color.FromArgb(0x68, 0xA4, 0x83);
-            button.Font = UiTheme.Font(11.5f, FontStyle.Bold);
+            UiPillButton button = new UiPillButton();
+            button.Kind = UiButtonKind.Primary;
+            button.Text = text;
+            button.TextSize = 11f;
+            button.Left = left; button.Top = top; button.Width = width; button.Height = height;
+            button.BackColor = _palette.Background;
+            button.ForeColor = _palette.Text;
             return button;
         }
 
         private Button NewSecondaryButton(string text, int left, int top, int width, int height)
         {
-            Button button = NewButton(text, left, top, width, height);
-            button.BackColor = _palette.IsLight ? Color.FromArgb(0xEF, 0xED, 0xE7) : Color.FromArgb(0x2C, 0x2C, 0x29);
+            UiPillButton button = new UiPillButton();
+            button.Kind = UiButtonKind.Secondary;
+            button.Text = text;
+            button.TextSize = 10.6f;
+            button.Left = left; button.Top = top; button.Width = width; button.Height = height;
+            button.BackColor = _palette.Background;
             button.ForeColor = _palette.Text;
-            button.FlatAppearance.BorderColor = _palette.Line;
-            button.FlatAppearance.MouseOverBackColor = _palette.IsLight ? Color.FromArgb(0xE6, 0xE3, 0xDB) : Color.FromArgb(0x36, 0x36, 0x32);
-            button.FlatAppearance.MouseDownBackColor = _palette.IsLight ? Color.FromArgb(0xDC, 0xD8, 0xCF) : Color.FromArgb(0x40, 0x40, 0x3B);
-            button.Font = UiTheme.Font(11f, FontStyle.Regular);
             return button;
+        }
+
+        private Button NewLinkButton(string text, int left, int top, int width, int height)
+        {
+            Button button = NewButton(text, left, top, width, height);
+            button.FlatAppearance.BorderSize = 0;
+            button.BackColor = _palette.Background;
+            button.ForeColor = _palette.AccentText;
+            button.Font = UiTheme.Font(10.4f, FontStyle.Bold);
+            button.TextAlign = ContentAlignment.MiddleRight;
+            return button;
+        }
+
+        private void DeviceListDrawItem(object sender, DrawItemEventArgs e)
+        {
+            if (e.Index < 0) return;
+            Graphics g = e.Graphics;
+            Rectangle r = e.Bounds;
+            bool selected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
+            using (SolidBrush fill = new SolidBrush(selected ? _palette.AccentSoft : _palette.Card))
+                g.FillRectangle(fill, r);
+            object item = DeviceList.Items[e.Index];
+            string text = item == null ? "" : item.ToString();
+            TextRenderer.DrawText(g, text, UiTheme.Font(11f, selected ? FontStyle.Bold : FontStyle.Regular),
+                new Rectangle(r.Left + 12, r.Top, Math.Max(10, r.Width - 84), r.Height),
+                selected ? _palette.AccentText : _palette.Text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+            if (selected)
+                TextRenderer.DrawText(g, "已选中", UiTheme.Font(9.2f, FontStyle.Bold),
+                    new Rectangle(r.Right - 70, r.Top, 60, r.Height), _palette.AccentText,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            using (Pen line = new Pen(_palette.Line, 1f))
+                g.DrawLine(line, r.Left + 8, r.Bottom - 1, r.Right - 8, r.Bottom - 1);
         }
 
         private static Button NewButton(string text, int left, int top, int width, int height)

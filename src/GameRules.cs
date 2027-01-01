@@ -198,25 +198,11 @@ namespace MiPurifierNext
                 error = "配置不可用";
                 return false;
             }
-            object oldRules = cfg.Get("games.rules", null);
-            object oldProcesses = cfg.Get("games.processes", null);
-            object oldNoFocus = noFocus.HasValue ? cfg.Get("games.noFocusWhileGameRunning", null) : null;
-            try
+            return cfg.TryCommit(delegate(AppConfig target)
             {
-                WriteRules(cfg, rules);
-                if (noFocus.HasValue) cfg.Set("games.noFocusWhileGameRunning", noFocus.Value);
-                cfg.Save();
-                error = null;
-                return true;
-            }
-            catch (Exception ex)
-            {
-                cfg.Set("games.rules", oldRules);
-                cfg.Set("games.processes", oldProcesses);
-                if (noFocus.HasValue) cfg.Set("games.noFocusWhileGameRunning", oldNoFocus);
-                error = ex.Message;
-                return false;
-            }
+                WriteRules(target, rules);
+                if (noFocus.HasValue) target.Set("games.noFocusWhileGameRunning", noFocus.Value);
+            }, out error);
         }
 
         private static void WriteRules(AppConfig cfg, IList<GameRule> rules)

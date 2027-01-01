@@ -11,8 +11,9 @@
 )
 
 $ErrorActionPreference = "Stop"
-$appName = "净控开源版"
-$exeName = "净控开源版.exe"
+$appName = "净控"
+$exeName = "净控.exe"
+$appId = "PurifierControlOpen.Desktop.1"
 $localAppData = [Environment]::GetFolderPath('LocalApplicationData')
 if ([string]::IsNullOrWhiteSpace($localAppData)) { throw "无法确定当前用户的本地应用数据目录。" }
 
@@ -88,6 +89,21 @@ if (Test-Path -LiteralPath $targetExe -PathType Leaf) {
     Start-Sleep -Milliseconds 300
 }
 
+function Get-ShortcutAppUserModelId([string]$path) {
+    $shell = $null; $folder = $null; $item = $null
+    try {
+        $shell = New-Object -ComObject Shell.Application
+        $folder = $shell.Namespace((Split-Path -Parent $path))
+        if ($null -eq $folder) { return $null }
+        $item = $folder.ParseName((Split-Path -Leaf $path))
+        if ($null -eq $item) { return $null }
+        return [string]$item.ExtendedProperty('System.AppUserModel.ID')
+    } catch { return $null }
+    finally {
+        foreach ($obj in @($item, $folder, $shell)) { if ($null -ne $obj) { try { [Runtime.InteropServices.Marshal]::ReleaseComObject($obj) | Out-Null } catch { } } }
+    }
+}
+
 $shortcutFiles = @(
     (Join-Path $startMenuFull ($appName + '.lnk')),
     (Join-Path $desktopFull ($appName + '.lnk')),
@@ -95,7 +111,12 @@ $shortcutFiles = @(
 )
 foreach ($shortcut in $shortcutFiles) {
     if (Test-Path -LiteralPath $shortcut -PathType Leaf) {
-        Remove-Item -LiteralPath $shortcut -Force
+        $existingId = Get-ShortcutAppUserModelId $shortcut
+        if ([string]::Equals([string]$existingId, $appId, [StringComparison]::Ordinal)) {
+            Remove-Item -LiteralPath $shortcut -Force
+        } else {
+            Write-Host ("保留同名但不属于本程序的快捷方式：{0}" -f $shortcut)
+        }
     }
 }
 
@@ -110,10 +131,10 @@ if ($RemoveUserData) {
         Set-Location -LiteralPath ([IO.Path]::GetTempPath())
         [IO.Directory]::Delete($userDataFull, $true)
     }
-    Write-Host "已卸载 $appName，并删除本机用户数据。原程序与米家 App 中的设备未受影响。"
+    Write-Host "已卸载 $appName，并删除本机用户数据。米家 App 中的设备未受影响。"
 } else {
     $keptUserData = Test-Path -LiteralPath $userDataFull
-    Write-Host "已卸载 $appName，快捷方式和程序目录已清理。原程序与米家 App 中的设备未受影响。"
+    Write-Host "已卸载 $appName，快捷方式和程序目录已清理。米家 App 中的设备未受影响。"
     if ($keptUserData) { Write-Host "用户数据已保留：$userDataFull" }
 }
 

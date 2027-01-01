@@ -30,10 +30,11 @@ namespace MiPurifierNext
         private static string _ip;
         private static string _token;
         private static bool _powerOffEnabled;
+        private static long _expectedDeviceId;
 
         public static volatile bool SessionEnding;
 
-        public static void Start(string logPath, string ip, string token, bool powerOffEnabled)
+        public static void Start(string logPath, string ip, string token, bool powerOffEnabled, long expectedDeviceId = 0)
         {
             lock (Gate)
             {
@@ -43,6 +44,7 @@ namespace MiPurifierNext
                 _ip = ip;
                 _token = token;
                 _powerOffEnabled = powerOffEnabled;
+                _expectedDeviceId = expectedDeviceId;
             }
             Log("listener started (WS_VISIBLE + DWM Cloak)");
             Thread t = new Thread(Run);
@@ -52,13 +54,14 @@ namespace MiPurifierNext
             t.Start();
         }
 
-        public static void UpdateEndpoint(string ip, string token, bool powerOffEnabled)
+        public static void UpdateEndpoint(string ip, string token, bool powerOffEnabled, long expectedDeviceId = 0)
         {
             lock (Gate)
             {
                 _ip = ip;
                 _token = token;
                 _powerOffEnabled = powerOffEnabled;
+                _expectedDeviceId = expectedDeviceId;
             }
         }
 
@@ -160,7 +163,8 @@ namespace MiPurifierNext
             }
             Thread t = new Thread(delegate()
             {
-                try { Thread.Sleep(2500); } catch { }
+                // 覆盖等待在途设备写入（最长约 3 秒）加关机包重试；到点仍未完成再强制退出。
+                try { Thread.Sleep(8000); } catch { }
                 Log("listener: watchdog hard-exit");
                 HardExit();
             });
@@ -176,7 +180,7 @@ namespace MiPurifierNext
             TriggerPowerOff("WM_ENDSESSION");
         }
 
-        /// <summary>幂等触发关机断电（供 WatchForm 与 Program 的 SystemEvents 双通道调用）。</summary>
+        /// <summary>幂等触发关机断电（只由已确认的 WM_ENDSESSION 调用；关机询问阶段不动作）。</summary>
         public static void TriggerPowerOff(string source)
         {
             lock (Gate)
@@ -187,7 +191,7 @@ namespace MiPurifierNext
             Log("trigger power-off via " + source);
             SessionEnding = true;
             ArmExitWatchdog();
-            MiIoClient.SendPowerOffFast(_ip, _token, _powerOffEnabled, _logPath);
+            MiIoClient.SendPowerOffFast(_ip, _token, _powerOffEnabled, _logPath, _expectedDeviceId);
             Log("listener: exit");
             HardExit();
         }

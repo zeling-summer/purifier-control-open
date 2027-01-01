@@ -18,7 +18,23 @@ namespace MiPurifierNext.Ui
         private static readonly Color LightForeground = Color.FromArgb(0xFF, 0x1A, 0x1A, 0x1A);
         private static readonly Color DarkForeground = Color.FromArgb(0xFF, 0xF5, 0xF5, 0xF5);
 
+        private static int _lightTaskbarCache = -1;
+
+        public static void InvalidateThemeCache()
+        {
+            _lightTaskbarCache = -1;
+        }
+
         public static bool IsLightTaskbar()
+        {
+            int cached = _lightTaskbarCache;
+            if (cached >= 0) return cached == 1;
+            bool light = IsLightTaskbarCore();
+            _lightTaskbarCache = light ? 1 : 0;
+            return light;
+        }
+
+        private static bool IsLightTaskbarCore()
         {
             try
             {

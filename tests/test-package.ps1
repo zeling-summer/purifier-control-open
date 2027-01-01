@@ -1,6 +1,6 @@
 ﻿$ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$exe = Join-Path $root '净控开源版.exe'
+$exe = Join-Path $root '净控.exe'
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'build.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'build for package test failed' }
@@ -19,12 +19,13 @@ try {
     $archive = [IO.Compression.ZipFile]::OpenRead($zipPath)
     try {
         $entries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
-        foreach ($required in @('净控开源版.exe', 'icons/purifier-control-open.ico', 'install.ps1', 'install.cmd', 'uninstall.ps1', 'uninstall.cmd', 'README.md', 'README.en.md', 'LICENSE', 'config.example.json', 'docs/quick-start.md', 'docs/supported-devices.md', 'docs/troubleshooting.md', 'docs/getting-token.md', 'docs/privacy.md', 'docs/images/main-window.png')) {
+        foreach ($required in @('净控.exe', 'icons/purifier-control-open.ico', 'install.ps1', 'install.cmd', 'uninstall.ps1', 'uninstall.cmd', 'README.md', 'LICENSE', 'config.example.json', 'docs/quick-start.md', 'docs/supported-devices.md', 'docs/troubleshooting.md', 'docs/getting-token.md', 'docs/connection-guide.md', 'docs/privacy.md', 'docs/images/main-window.png', 'docs/images/connection-wizard.png', 'docs/images/connection-wizard-error.png', 'docs/images/connection-guide.png', 'docs/images/settings-connection.png', 'docs/images/settings-advanced.png')) {
             if ($entries -notcontains $required) { throw "release ZIP missing $required" }
         }
         foreach ($entry in $entries) {
+            if ($entry -match '^README\.[A-Za-z-]+\.md$') { throw "release ZIP contains an English README: $entry" }
             if ($entry -match '^(docs/agents/|src/|tests/|\.scratch/)|(^|/)config\.json$|(^|/)credentials\.dat$|\.log$|\.cs$|\.pdb$') { throw "release ZIP contains forbidden entry: $entry" }
-            if ($entry -match '\.exe$' -and $entry -ne '净控开源版.exe') { throw "release ZIP contains extra exe: $entry" }
+            if ($entry -match '\.exe$' -and $entry -ne '净控.exe') { throw "release ZIP contains extra exe: $entry" }
         }
         foreach ($zipEntry in $archive.Entries) {
             if ($zipEntry.Length -eq 0 -or $zipEntry.FullName -match '\.(exe|ico|png|jpg)$') { continue }

@@ -1,4 +1,4 @@
-{
+﻿{
   "control": {
     "strategy": "temp2",
     "dryRun": true,
@@ -6,13 +6,18 @@
     "tempOffC": 64,
     "stHighOnC": 72,
     "stLowOnC": 66,
+    "customCurve": [
+      { "temp": 50, "level": 1 },
+      { "temp": 60, "level": 2 },
+      { "temp": 70, "level": 4 },
+      { "temp": 80, "level": 8 }
+    ],
     "favoriteLevel": 4,
     "lowLevel": 1,
     "sampleIntervalSec": 1,
     "statusCacheSec": 3,
     "minApplyIntervalSec": 30,
-    "gameCooldownSec": 10,
-    "fanStaleSec": 20
+    "gameCooldownSec": 10
   },
   "lifecycle": {
     "powerOffAtShutdown": true,
@@ -21,6 +26,9 @@
   "logging": {
     "minLevel": "info",
     "keepDays": 14
+  },
+  "update": {
+    "autoCheck": true
   },
   "games": {
     "rules": [],

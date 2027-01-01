@@ -1,36 +1,36 @@
 ---
-name: Bug report
-about: Report a reproducible problem with sanitized information
-title: "[Bug] "
+name: 问题反馈
+about: 使用脱敏信息报告可复现的问题
+title: "[问题] "
 labels: bug
 ---
 
-## 问题 / Problem
+## 发生了什么
 
-<!-- 发生了什么？What happened? -->
+<!-- 描述问题现象和实际结果。 -->
 
-## 复现步骤 / Steps to reproduce
+## 复现步骤
 
 1.
 2.
 3.
 
-## 预期结果 / Expected
+## 预期结果
 
-## 环境 / Environment
+## 环境
 
-- 净控开源版版本 / App version:
-- Windows 版本 / Windows version:
-- 连接方式 / Connection method: automatic discovery / manual address
+- 净控版本：
+- Windows 版本：
+- 连接方式：自动发现 / 手动地址
 
-## 已做检查 / Checks tried
+## 已做检查
 
-- [ ] 设备与电脑在同一局域网 / Device and PC are on the same LAN
-- [ ] 已尝试手动填写地址 / Tried entering the address manually
-- [ ] 已检查 Windows 防火墙 UDP 54321 / Checked Windows Firewall UDP 54321
+- [ ] 设备与电脑在同一局域网
+- [ ] 已尝试手动填写地址
+- [ ] 已检查 Windows 防火墙 UDP 54321
 
-## 脱敏证据 / Sanitized evidence
+## 脱敏证据
 
 <!-- 仅贴脱敏日志或使用占位数据的截图。 -->
 
-**禁止提供 / Do not include:** 设备令牌 / device token, `config.json`, `credentials.dat`, 小米账号或密码 / Xiaomi account or password, 设备 ID / device ID, 序列号 / serial number, 原始局域网地址 / raw LAN IP, 未脱敏截图 / unredacted screenshots.
+**禁止提供**：设备令牌、`config.json`、`credentials.dat`、小米账号或密码、设备 ID、序列号、原始局域网地址或未脱敏截图。

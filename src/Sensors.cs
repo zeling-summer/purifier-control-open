@@ -75,7 +75,7 @@ namespace MiPurifierNext
         private static readonly List<Stamp> LoadHist = new List<Stamp>();
         private static readonly List<Stamp> GpuUtilHist = new List<Stamp>();
 
-        private struct Stamp { public DateTime At; public double V; }
+        private struct Stamp { public double At; public double V; }
 
         private static double NowMono()
         {
@@ -123,7 +123,7 @@ namespace MiPurifierNext
         {
             lock (Gate)
             {
-                DateTime now = DateTime.Now;
+                double now = NowMono();
                 double? v = GetCpuLoadOnce();
                 if (v.HasValue) LoadHist.Add(new Stamp { At = now, V = v.Value });
                 Trim(LoadHist, now, windowSec);
@@ -135,7 +135,7 @@ namespace MiPurifierNext
         {
             lock (Gate)
             {
-                DateTime now = DateTime.Now;
+                double now = NowMono();
                 double? v = (!_lastGpuUtil.HasValue ||
                              (NowMono() - _lastGpuUtilMono) > 60) ? (double?)null : _lastGpuUtil;
                 if (v.HasValue) GpuUtilHist.Add(new Stamp { At = now, V = v.Value });
@@ -144,9 +144,9 @@ namespace MiPurifierNext
             }
         }
 
-        private static void Trim(List<Stamp> list, DateTime now, int windowSec)
+        private static void Trim(List<Stamp> list, double now, int windowSec)
         {
-            while (list.Count > 0 && (now - list[0].At).TotalSeconds > windowSec) list.RemoveAt(0);
+            while (list.Count > 0 && (now - list[0].At) > windowSec) list.RemoveAt(0);
         }
 
         private static AvgSample MakeAvg(List<Stamp> list, double? last)
@@ -204,6 +204,18 @@ namespace MiPurifierNext
             return best == double.MinValue ? (double?)null : Math.Round(best, 1);
         }
 
+        internal static double CpuProbeBackoffSeconds(bool hasCounters)
+        {
+            // 枚举不到 Thermal Zone 计数器时退避 5 分钟，避免每 30 秒重新枚举性能计数器类别；有计数器时仍 30 秒重试。
+            return hasCounters ? 30 : 300;
+        }
+
+        internal static double NextSmiProbeAt(double now, bool success)
+        {
+            // nvidia-smi 只是 NVML 缺失时的低频兜底：成功也退避 45 秒，失败 60 秒。
+            return now + (success ? 45 : 60);
+        }
+
         private static double? ReadCpuTemp(double offset)
         {
             double now = NowMono();
@@ -219,7 +231,7 @@ namespace MiPurifierNext
                 }
             }
             catch { }
-            _cpuBackoffAt = now + 30;
+            _cpuBackoffAt = now + CpuProbeBackoffSeconds(_thermalCounters != null && _thermalCounters.Length > 0);
             return null;
         }
 
@@ -315,7 +327,7 @@ namespace MiPurifierNext
                         string output;
                         if (!TryReadProcessOutput(p, 1500, out output))
                         {
-                            _smiBackoffAt = now + 60;
+                            _smiBackoffAt = NextSmiProbeAt(now, false);
                             return;
                         }
                         double maxT = double.MinValue, maxU = double.MinValue;
@@ -335,13 +347,13 @@ namespace MiPurifierNext
                             source = "nvidia-smi";
                             _lastGpuUtil = util;
                             _lastGpuUtilMono = now;
-                            _smiBackoffAt = 0;
+                            _smiBackoffAt = NextSmiProbeAt(now, true);
                             return;
                         }
                     }
                 }
                 catch { }
-                _smiBackoffAt = now + 60;
+                _smiBackoffAt = NextSmiProbeAt(now, false);
             }
         }
 
@@ -440,12 +452,12 @@ namespace MiPurifierNext
                 if (combined.HasValue)
                 {
                     if (medianWindow < 1) medianWindow = 1;
-                    TempHist.Add(new Stamp { At = now, V = combined.Value });
+                    TempHist.Add(new Stamp { At = mono, V = combined.Value });
                     while (TempHist.Count > medianWindow) TempHist.RemoveAt(0);
                     filtered = Median(TempHist);
                     if (slowMedianWindow >= 1)
                     {
-                        SlowHist.Add(new Stamp { At = now, V = combined.Value });
+                        SlowHist.Add(new Stamp { At = mono, V = combined.Value });
                         while (SlowHist.Count > slowMedianWindow) SlowHist.RemoveAt(0);
                         slowFiltered = Median(SlowHist);
                     }

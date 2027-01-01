@@ -1,8 +1,8 @@
-# 净控开源版项目约定
+# 净控项目约定
 
 本文件补充全局工作约定，适用于独立开源仓库 `purifier-control-open`。
 
-- 本项目基于原程序“净控”v2.2.3 整理，但必须保持独立：不得修改原程序目录、进程、配置、日志、快捷方式、自启项或卸载脚本，也不得读取或复制原程序 `config.json` 中的设备 token。
+- 本项目由作者此前自用的旧版净控 v2.2.3 整理而来，必须保持独立：不得修改作者本机私有版净控的目录、进程、配置、日志、快捷方式、自启项或卸载脚本，也不得读取或复制其 `config.json` 中的设备 token。
 - 运行时用户数据统一放在 `%LOCALAPPDATA%\PurifierControlOpen\`：`config.json` 与 `logs\`。配置与日志不得写入源码仓库。
 - 规格、工单与验证记录保存在 `.scratch/<feature>/`；当前为 `.scratch/open-source-release/`。工单规则见 `docs/agents/issue-tracker.md`，领域约定见 `docs/agents/domain.md`，术语见 `GLOSSARY.md`。
 - 构建：`powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1`

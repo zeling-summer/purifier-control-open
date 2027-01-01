@@ -49,6 +49,6 @@ jobs:
             gh release upload $tag $asset --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
           } else {
-            gh release create $tag $asset --title "净控开源版 $version" --notes "See README.md and LICENSE in the repository. Release asset: purifier-control-open-$version-win.zip"
+            gh release create $tag $asset --title "净控 $version" --notes "请查看仓库中的 README.md 和 LICENSE。发布资产：purifier-control-open-$version-win.zip"
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
           }

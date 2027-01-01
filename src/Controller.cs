@@ -13,8 +13,6 @@ namespace MiPurifierNext
         public bool HasConnection;
         public bool DryRun;
         public string ActiveStrategy;
-        public bool FanFresh;
-        public int FanCpuDuty;
         public bool GameActive;
         public bool IsPaused;
         public bool IsBoosting;
@@ -37,7 +35,7 @@ namespace MiPurifierNext
         public DateTime BoostUntil;
         public string[] RunningGames;
         public Dictionary<string, object> LastStatus;
-        public DateTime LastStatusTime;
+        public double StatusAgeSeconds = -1;
         public TempSnapshot LastSnapshot;
         public long TempHistorySeq;
         public int ApplyCount;
@@ -45,6 +43,9 @@ namespace MiPurifierNext
 
     public sealed class Controller
     {
+        private const double NoDeadline = PolicyEngine.NoDeadline;
+        private static double NowSec() { return PolicyEngine.MonotonicSec(); }
+
         private static readonly string[] StatusProps = new string[]
         {
             "power", "mode", "favorite_level", "temp_dec", "humidity",
@@ -55,31 +56,39 @@ namespace MiPurifierNext
         private readonly AppConfig _cfg;
         private DeviceConnection _connection;
         private readonly CredentialStore _credentials;
+        private bool _persistConnection = true;
         private readonly Func<long, int, string> _findOnLan;
         private readonly PolicyEngine _policy = new PolicyEngine();
         private readonly GameDetector _games = new GameDetector();
         private MiIoClient _device;
-        private Thread _thread;
-        private volatile bool _running;
-        private DateTime _lastStatusTime = DateTime.MinValue;
-        private DateTime _lastApplyAt = DateTime.MinValue;
-        private DateTime _lastConnectAttempt = DateTime.MinValue;
-        private DateTime _lastDiscoverAt = DateTime.MinValue;
-        private DateTime _lastOfflineLogAt = DateTime.MinValue;
-        private DateTime _lastNoTempWarnAt = DateTime.MinValue;
-        private DateTime _lastFallbackLogAt = DateTime.MinValue;
-        private DateTime _lastTsRefresh = DateTime.MinValue;
-        private DateTime _startedAt = DateTime.Now;
+        private sealed class ControlLoop
+        {
+            public volatile bool Stop;
+            public Thread Thread;
+        }
+
+        private ControlLoop _loop;
+        private bool _restartPending;
+        internal int StopJoinTimeoutMs = 5000;
+        private double _lastStatusMono = NoDeadline;
+        private double _lastApplyAt = NoDeadline;
+        private double _lastConnectAttempt = NoDeadline;
+        private double _lastDiscoverAt = NoDeadline;
+        private double _lastOfflineLogAt = NoDeadline;
+        private double _lastNoTempWarnAt = NoDeadline;
+        private double _lastTsRefresh = NoDeadline;
+        private double _startedAt = NowSec();
         private bool _hasInitialState;
         private int _failStreak;
-        private DateTime _offlineSince = DateTime.MinValue;
+        private double _offlineSince = NoDeadline;
         private string _gameLogged;
         private int _lastGameLevel = -1;
-        private string _strategy = "temp";
-        private DateTime _lastDebugStatusAt = DateTime.MinValue;
+        private string _strategy = "temp2";
+        private int _customLevel = -1;
+        private double _lastDebugStatusAt = NoDeadline;
         private string _lastAppliedDeviceState;
         private int _lastAppliedHotLevel = -1;
-        private DateTime _lastShadowLogAt = DateTime.MinValue;
+        private double _lastShadowLogAt = NoDeadline;
         private PurifierState _lastShadowState = PurifierState.Cool;
         private bool _pendingPause;
         private bool _pendingResume;
@@ -100,19 +109,17 @@ namespace MiPurifierNext
         private string _manualTargetMode;
         private int _manualTargetFavoriteLevel;
         private bool _manualConfirmPending;
-        private DateTime _manualConfirmSince = DateTime.MinValue;
-        private DateTime _lastManualAttemptAt = DateTime.MinValue;
-        private DateTime _lastManualErrorAt = DateTime.MinValue;
+        private double _manualConfirmSince = NoDeadline;
+        private double _lastManualAttemptAt = NoDeadline;
+        private double _lastManualErrorAt = NoDeadline;
         private int _commandVersion;
 
-        public readonly GcuFanBridge Fan = new GcuFanBridge();
         public volatile bool DryRun;
         public bool Online;
         public PurifierState State = PurifierState.Cool;
         public string DecisionSource = "temp";
         public string LastDecisionReason = "";
-        public int FanDuty { get { return Fan.CpuDuty; } }
-        public int FanRpm { get { return Fan.CpuRpm; } }
+
         public string ActiveStrategy { get { return _strategy; } }
         public double? CpuTemp;
         public double? GpuTemp;
@@ -121,11 +128,11 @@ namespace MiPurifierNext
         public double? GpuLoad;
         public string GameName;
         public bool GameActive;
-        public DateTime HoldUntil = DateTime.MinValue;
-        public DateTime BoostUntil = DateTime.MinValue;
-        public bool IsBoosting { get { lock (_gate) return BoostUntil != DateTime.MinValue && DateTime.Now < BoostUntil; } }
-        public bool IsPaused { get { lock (_gate) return HoldUntil != DateTime.MinValue && DateTime.Now < HoldUntil; } }
-        public DateTime ManualSuppressUntil = DateTime.MinValue;
+        public double HoldUntil = NoDeadline;
+        public double BoostUntil = NoDeadline;
+        public bool IsBoosting { get { lock (_gate) return NowSec() < BoostUntil; } }
+        public bool IsPaused { get { lock (_gate) return NowSec() < HoldUntil; } }
+        public double ManualSuppressUntil = NoDeadline;
         public long TempHistorySeq { get; private set; }
         private readonly double[] _tempRing = new double[120];
         private int _tempRingNext;
@@ -134,7 +141,6 @@ namespace MiPurifierNext
         public Dictionary<string, object> LastStatus;
         public TempSnapshot LastSnapshot;
         public int ApplyCount;
-        public event Action OnUpdated;
 
         public Controller(AppConfig cfg)
             : this(cfg, null, null)
@@ -155,11 +161,16 @@ namespace MiPurifierNext
             _findOnLan = findOnLan ?? new Func<long, int, string>(MiIoClient.FindOnLan);
             DryRun = cfg.GetBool("control.dryRun", true);
             _manualOverride = cfg.GetBool("control.manualOverride", false);
-            _strategy = NormalizeStrategy(cfg.GetStr("control.strategy", "temp"));
+            _strategy = NormalizeStrategy(cfg.GetStr("control.strategy", "temp2"));
             _games.Configure(cfg);
         }
 
         public DeviceConnection Connection { get { return _connection; } }
+        public bool PersistConnection
+        {
+            get { return _persistConnection; }
+            set { _persistConnection = value; }
+        }
 
         public void SetConnection(DeviceConnection connection)
         {
@@ -173,14 +184,16 @@ namespace MiPurifierNext
             lock (_gate)
             {
                 Online = false;
-                _lastConnectAttempt = DateTime.MinValue;
-                _lastDiscoverAt = DateTime.MinValue;
-                _offlineSince = DateTime.MinValue;
+                _lastConnectAttempt = NoDeadline;
+                _lastDiscoverAt = NoDeadline;
+                _offlineSince = NoDeadline;
                 _failStreak = 0;
+                if (connection == null) _restartPending = false;
             }
             SessionWatch.UpdateEndpoint(connection == null ? "" : connection.Address,
                 connection == null ? "" : connection.Token,
-                _cfg.GetBool("lifecycle.powerOffAtShutdown", true));
+                _cfg.GetBool("lifecycle.powerOffAtShutdown", true),
+                connection == null ? 0 : connection.DeviceId);
             if (restart && connection != null) Start();
         }
 
@@ -191,17 +204,22 @@ namespace MiPurifierNext
         }
         private static string NormalizeStrategy(string value)
         {
-            return (value ?? "temp").Trim().ToLowerInvariant();
+            string strategy = (value ?? "temp2").Trim().ToLowerInvariant();
+            // 风扇桥接（fan）已移除：旧配置回退到默认两态温控。
+            if (strategy == "fan") return "temp2";
+            return strategy;
         }
 
         public string ReloadConfig()
         {
             _games.Configure(_cfg);
             DryRun = _cfg.GetBool("control.dryRun", true);
+            AppLog.SetKeepDays(_cfg.GetInt("logging.keepDays", 14));
             SessionWatch.UpdateEndpoint(_connection == null ? "" : _connection.Address,
                 _connection == null ? "" : _connection.Token,
-                _cfg.GetBool("lifecycle.powerOffAtShutdown", true));
-            string configured = NormalizeStrategy(_cfg.GetStr("control.strategy", "temp"));
+                _cfg.GetBool("lifecycle.powerOffAtShutdown", true),
+                _connection == null ? 0 : _connection.DeviceId);
+            string configured = NormalizeStrategy(_cfg.GetStr("control.strategy", "temp2"));
             if (!string.Equals(configured, _strategy, StringComparison.Ordinal))
                 return "温控策略已变更，重启程序后生效";
             return null;
@@ -211,37 +229,64 @@ namespace MiPurifierNext
         {
             lock (_gate)
             {
-                if (_running) return;
-                _running = true;
-                if (_strategy == "fan") Fan.Start();
-                _thread = new Thread(Run);
-                _thread.IsBackground = true;
-                _thread.Name = "ControlLoop";
-                _thread.Start();
+                if (_loop != null)
+                {
+                    // 旧循环还在退出：不叠新线程，等它结束后由 ResumePendingStart 启动挂起的重启。
+                    if (_loop.Stop) _restartPending = true;
+                    return;
+                }
+                StartLoopLocked();
             }
+        }
+
+        // 由现有 1 秒 UI 定时器调用：停线程超时后，确认旧循环已退出再启动挂起的重启。
+        public void ResumePendingStart()
+        {
+            lock (_gate)
+            {
+                if (_loop != null || !_restartPending) return;
+                _restartPending = false;
+                if (_connection != null) StartLoopLocked();
+            }
+        }
+
+        private void StartLoopLocked()
+        {
+            ControlLoop loop = new ControlLoop();
+            loop.Thread = new Thread(delegate() { Run(loop); });
+            loop.Thread.IsBackground = true;
+            loop.Thread.Name = "ControlLoop";
+            _loop = loop;
+            loop.Thread.Start();
         }
 
         public void Stop()
         {
-            lock (_gate)
-            {
-                _running = false;
-                Monitor.PulseAll(_gate);
-            }
-            Fan.Stop();
-            JoinControlLoop();
-            lock (_gate)
-            {
-                if (_device != null) { _device.Close(); _device = null; }
-                Online = false;
-            }
+            StopCore();
         }
 
         public void StopSilent()
         {
-            lock (_gate) { _running = false; Monitor.PulseAll(_gate); }
-            Fan.StopSilent();
-            JoinControlLoop();
+            StopCore();
+        }
+
+        private void StopCore()
+        {
+            ControlLoop loop;
+            lock (_gate)
+            {
+                loop = _loop;
+                if (loop != null) loop.Stop = true;
+                Monitor.PulseAll(_gate);
+            }
+            if (loop != null)
+            {
+                Thread t = loop.Thread;
+                if (t == null || t == Thread.CurrentThread) return;
+                bool exited = false;
+                try { exited = t.Join(StopJoinTimeoutMs); } catch { exited = true; }
+                if (!exited) return; // 旧线程还在忙：_device 由它的退出路径清理，等 ResumePendingStart 再重启
+            }
             lock (_gate)
             {
                 if (_device != null) { _device.Close(); _device = null; }
@@ -249,11 +294,13 @@ namespace MiPurifierNext
             }
         }
 
-        private void JoinControlLoop()
+        private bool StopRequested
         {
-            Thread t = _thread;
-            if (t == null || t == Thread.CurrentThread) return;
-            try { t.Join(5000); } catch { }
+            get
+            {
+                ControlLoop loop = _loop;
+                return SessionWatch.SessionEnding || (loop != null && loop.Stop);
+            }
         }
 
         public void PauseMinutes(int minutes)
@@ -267,9 +314,9 @@ namespace MiPurifierNext
                 _pendingBoost = false;
                 _pendingCancelBoost = false;
                 _commandVersion++;
+                Monitor.PulseAll(_gate);
             }
             AppLog.Info("已请求暂停自动控制 " + minutes + " 分钟");
-            Notify();
         }
 
         public void TogglePause()
@@ -278,7 +325,7 @@ namespace MiPurifierNext
             lock (_gate)
             {
                 wasPaused = _pendingResume ? false :
-                    (_pendingPause || (HoldUntil != DateTime.MinValue && DateTime.Now < HoldUntil));
+                    (_pendingPause || NowSec() < HoldUntil);
             }
             if (wasPaused) ResumeControl();
             else PauseMinutes(30);
@@ -293,9 +340,9 @@ namespace MiPurifierNext
                 _pendingBoost = false;
                 _pendingCancelBoost = false;
                 _commandVersion++;
+                Monitor.PulseAll(_gate);
             }
             AppLog.Info("已请求恢复自动控制");
-            Notify();
         }
 
         public void BoostMinutes(int minutes)
@@ -309,40 +356,23 @@ namespace MiPurifierNext
                 _pendingResume = false;
                 _pendingCancelBoost = false;
                 _commandVersion++;
+                Monitor.PulseAll(_gate);
             }
             AppLog.Info("已请求开启强风助推 " + minutes + " 分钟（期间保持最大风量档）");
-            Notify();
         }
 
         public void CancelBoost()
         {
             lock (_gate)
             {
-                bool effectiveBoost = _pendingBoost ||
-                    (BoostUntil != DateTime.MinValue && DateTime.Now < BoostUntil);
+                bool effectiveBoost = _pendingBoost || NowSec() < BoostUntil;
                 if (!effectiveBoost) return;
                 _pendingBoost = false;
                 _pendingCancelBoost = true;
                 _commandVersion++;
+                Monitor.PulseAll(_gate);
             }
             AppLog.Info("已请求取消强风助推，交还智能温控");
-            Notify();
-        }
-
-        // 供主界面可见时拷贝近 120 秒慢温度历史（环形缓冲、锁保护、零额外分配）
-        public int CopyTempHistory(double[] dest)
-        {
-            if (dest == null || dest.Length == 0) return 0;
-            lock (_gate)
-            {
-                int n = Math.Min(dest.Length, _tempRingCount);
-                for (int i = 0; i < n; i++)
-                {
-                    int idx = (_tempRingNext - n + i + _tempRing.Length * 2) % _tempRing.Length;
-                    dest[i] = _tempRing[idx];
-                }
-                return n;
-            }
         }
 
         public void Reconnect()
@@ -351,6 +381,7 @@ namespace MiPurifierNext
             {
                 _pendingReconnect = true;
                 _commandVersion++;
+                Monitor.PulseAll(_gate);
             }
             AppLog.Info("已请求手动重连");
         }
@@ -384,21 +415,21 @@ namespace MiPurifierNext
                 _pendingManualKind = 0;
                 _pendingManualVersion++;
                 _manualTargetKind = 0; _manualTargetMode = null; _manualTargetFavoriteLevel = -1;
-                _manualConfirmPending = false; _manualConfirmSince = DateTime.MinValue;
-                HoldUntil = DateTime.MinValue;
-                BoostUntil = DateTime.MinValue;
+                _manualConfirmPending = false; _manualConfirmSince = NoDeadline;
+                HoldUntil = NoDeadline;
+                BoostUntil = NoDeadline;
                 _hasInitialState = false;
                 _lastAppliedDeviceState = null; _lastAppliedHotLevel = -1;
-                _lastApplyAt = DateTime.MinValue;
-                ManualSuppressUntil = DateTime.Now.AddSeconds(30);
+                _lastApplyAt = NoDeadline;
+                ManualSuppressUntil = NowSec() + 30;
                 _pendingPolicyReset = true;
                 _commandVersion++;
+                Monitor.PulseAll(_gate);
             }
             if (changed)
             {
                 PersistManualOverride(false);
                 AppLog.Info("已请求恢复程序自动温控");
-                Notify();
             }
         }
 
@@ -414,9 +445,9 @@ namespace MiPurifierNext
                 _pendingManualFavoriteLevel = level;
                 _manualTargetKind = kind; _manualTargetPowerOn = powerOn;
                 _manualTargetMode = mode; _manualTargetFavoriteLevel = level;
-                _manualConfirmPending = false; _manualConfirmSince = DateTime.MinValue;
-                HoldUntil = DateTime.MinValue;
-                BoostUntil = DateTime.MinValue;
+                _manualConfirmPending = false; _manualConfirmSince = NoDeadline;
+                HoldUntil = NoDeadline;
+                BoostUntil = NoDeadline;
                 _hasInitialState = false;
                 _lastAppliedDeviceState = null; _lastAppliedHotLevel = -1;
                 _justEndedBoost = false;
@@ -424,10 +455,10 @@ namespace MiPurifierNext
                 GameName = null;
                 _pendingPolicyReset = true;
                 _commandVersion++;
+                Monitor.PulseAll(_gate);
             }
             PersistManualOverride(true);
             AppLog.Info("已进入持续手动控制：" + logText);
-            Notify();
         }
 
         private void PersistManualOverride(bool value)
@@ -444,23 +475,26 @@ namespace MiPurifierNext
         {
             lock (_gate)
             {
-                DateTime now = DateTime.Now;
+                double mono = NowSec();
+                DateTime wallNow = DateTime.Now;
                 return new ControllerSnapshot
                 {
                     Online = Online, HasConnection = (_connection != null), DryRun = DryRun,
-                    ActiveStrategy = _strategy, FanFresh = Fan.IsFresh(_cfg.GetInt("control.fanStaleSec", 20)), FanCpuDuty = Fan.CpuDuty,
+                    ActiveStrategy = _strategy,
                     GameActive = GameActive,
                     ManualOverride = _manualOverride, ManualPending = (_pendingManualKind != 0 || _manualConfirmPending),
                     ManualTargetKind = _manualTargetKind, ManualTargetPowerOn = _manualTargetPowerOn,
                     ManualTargetMode = _manualTargetMode, ManualTargetFavoriteLevel = _manualTargetFavoriteLevel,
-                    IsPaused = HoldUntil != DateTime.MinValue && now < HoldUntil,
-                    IsBoosting = BoostUntil != DateTime.MinValue && now < BoostUntil,
+                    IsPaused = mono < HoldUntil,
+                    IsBoosting = mono < BoostUntil,
                     State = State, GameName = GameName, DecisionSource = DecisionSource,
                     LastDecisionReason = LastDecisionReason,
                     CpuTemp = CpuTemp, GpuTemp = GpuTemp, SlowTemp = SlowTemp,
                     CpuLoad = CpuLoad, GpuLoad = GpuLoad,
-                    HoldUntil = HoldUntil, BoostUntil = BoostUntil, RunningGames = _games.RunningProcesses,
-                    LastStatus = LastStatus, LastStatusTime = _lastStatusTime, LastSnapshot = LastSnapshot,
+                    HoldUntil = mono < HoldUntil ? wallNow.AddSeconds(HoldUntil - mono) : DateTime.MinValue,
+                    BoostUntil = mono < BoostUntil ? wallNow.AddSeconds(BoostUntil - mono) : DateTime.MinValue,
+                    RunningGames = _games.RunningProcesses,
+                    LastStatus = LastStatus, StatusAgeSeconds = _lastStatusMono == NoDeadline ? -1 : mono - _lastStatusMono, LastSnapshot = LastSnapshot,
                     TempHistorySeq = TempHistorySeq, ApplyCount = ApplyCount
                 };
             }
@@ -472,19 +506,19 @@ namespace MiPurifierNext
             MiIoClient oldDevice = null;
             lock (_gate)
             {
-                DateTime now = DateTime.Now;
+                double now = NowSec();
                 if (_pendingReconnect)
                 {
                     oldDevice = _device;
                     _device = null;
                     Online = false;
-                    _lastConnectAttempt = DateTime.MinValue;
+                    _lastConnectAttempt = NoDeadline;
                     _pendingReconnect = false;
                 }
                 if (_pendingResume)
                 {
-                    HoldUntil = DateTime.MinValue;
-                    BoostUntil = DateTime.MinValue;
+                    HoldUntil = NoDeadline;
+                    BoostUntil = NoDeadline;
                     _hasInitialState = false;
                     _lastAppliedDeviceState = null; _lastAppliedHotLevel = -1;
                     resetAll = true;
@@ -492,23 +526,23 @@ namespace MiPurifierNext
                 }
                 if (_pendingPause)
                 {
-                    BoostUntil = DateTime.MinValue;
-                    HoldUntil = now.AddMinutes(_pendingPauseMinutes);
+                    BoostUntil = NoDeadline;
+                    HoldUntil = now + _pendingPauseMinutes * 60.0;
                     _justEndedBoost = false;
                     resetAll = true;
                     _pendingPause = false;
                 }
                 if (_pendingBoost)
                 {
-                    HoldUntil = DateTime.MinValue;
-                    BoostUntil = now.AddMinutes(_pendingBoostMinutes);
-                    ManualSuppressUntil = now.AddSeconds(15);
+                    HoldUntil = NoDeadline;
+                    BoostUntil = now + _pendingBoostMinutes * 60.0;
+                    ManualSuppressUntil = now + 15;
                     resetTimers = true;
                     _pendingBoost = false;
                 }
                 if (_pendingCancelBoost)
                 {
-                    BoostUntil = DateTime.MinValue;
+                    BoostUntil = NoDeadline;
                     _justEndedBoost = true;
                     resetTimers = true;
                     _pendingCancelBoost = false;
@@ -525,16 +559,36 @@ namespace MiPurifierNext
             }
         }
 
-        private void Run()
+        private void Run(ControlLoop loop)
         {
-            int interval = Math.Max(1, _cfg.GetInt("control.sampleIntervalSec", 1));
-            while (_running && !SessionWatch.SessionEnding)
+            int interval = _cfg.GetInt("control.sampleIntervalSec", 1);
+            if (interval < 1) interval = 1;
+            if (interval > 3600) interval = 3600; // 防 interval*1000 溢出成负值让 Monitor.Wait 抛异常
+            try
             {
-                try { Cycle(); }
-                catch (Exception ex) { AppLog.Error("控制循环异常：" + ex.Message); }
+                while (!loop.Stop && !SessionWatch.SessionEnding)
+                {
+                    try { Cycle(); }
+                    catch (Exception ex) { AppLog.Error("控制循环异常：" + ex.Message); }
+                    lock (_gate)
+                    {
+                        if (!loop.Stop && !SessionWatch.SessionEnding) Monitor.Wait(_gate, interval * 1000);
+                    }
+                }
+            }
+            finally
+            {
                 lock (_gate)
                 {
-                    if (_running && !SessionWatch.SessionEnding) Monitor.Wait(_gate, interval * 1000);
+                    if (_loop == loop)
+                    {
+                        _loop = null;
+                        if (loop.Stop)
+                        {
+                            if (_device != null) { _device.Close(); _device = null; }
+                            Online = false;
+                        }
+                    }
                 }
             }
         }
@@ -544,10 +598,10 @@ namespace MiPurifierNext
             return GameRuleCodec.ClampLevel(cfg.GetInt(path, fallback));
         }
 
-        internal static bool SkipWithoutTemperature(double? slowNow, bool useFan, string gameHit,
+        internal static bool SkipWithoutTemperature(double? slowNow, string gameHit,
             bool gameCooldownActive, bool boostActive, PolicyDecision decision)
         {
-            if (slowNow.HasValue || useFan || boostActive) return false;
+            if (slowNow.HasValue || boostActive) return false;
             if (!string.IsNullOrEmpty(gameHit) || gameCooldownActive) return false;
             if (decision != null && decision.ForceNow) return false;
             return true;
@@ -555,6 +609,7 @@ namespace MiPurifierNext
 
         private void Cycle()
         {
+            if (StopRequested) return;
             int commandVersion = ApplyQueuedCommands();
             bool pendingPolicyReset;
             lock (_gate) { pendingPolicyReset = _pendingPolicyReset; _pendingPolicyReset = false; }
@@ -564,22 +619,22 @@ namespace MiPurifierNext
                 _policy.ResetHistory();
                 Sensors.ResetHistory();
             }
-            DateTime now = DateTime.Now;
+            double now = NowSec();
             bool dryRun = DryRun;
-            if (HoldUntil != DateTime.MinValue && now < HoldUntil)
+            if (now < HoldUntil)
             {
                 // 暂停期间仍刷新设备时间戳，确保关机包不会被设备按旧 ts 静默丢弃
-                if (Online && _device != null && (now - _lastTsRefresh).TotalSeconds >= 30)
+                if (Online && _device != null && (now - _lastTsRefresh) >= 30)
                 {
                     try { if (_device.EnsureFreshStamp(0)) _lastTsRefresh = now; } catch { }
                 }
                 return;
             }
-            if (HoldUntil != DateTime.MinValue && now >= HoldUntil)
+            if (HoldUntil != NoDeadline && now >= HoldUntil)
             {
                 lock (_gate)
                 {
-                    HoldUntil = DateTime.MinValue;
+                    HoldUntil = NoDeadline;
                     _hasInitialState = false;
                     _lastAppliedDeviceState = null; _lastAppliedHotLevel = -1;
                     _policy.ResetTimers();
@@ -599,7 +654,7 @@ namespace MiPurifierNext
             if (activeRule != null) _lastGameLevel = GameRuleCodec.ClampLevel(activeRule.Level);
             lock (_gate) { GameName = gameHit; GameActive = !string.IsNullOrEmpty(gameHit); }
             bool gpuSkip = !string.IsNullOrEmpty(gameHit) ||
-                           (_policy.GameCooldownUntil != DateTime.MinValue && now < _policy.GameCooldownUntil);
+                           (now < _policy.GameCooldownUntil);
 
             if (StepManualControl(now, status)) return;
 
@@ -641,35 +696,29 @@ namespace MiPurifierNext
             if (slowNow.HasValue) _policy.AddTempSample(slowNow.Value);
 
             string strategy = _strategy;
-            bool useFan = strategy == "fan" &&
-                          Fan.IsFresh(_cfg.GetInt("control.fanStaleSec", 20));
             PolicyDecision decision;
-            if (useFan)
-                decision = _policy.DecideFan(_cfg, Fan.CpuDuty, slowNow, gameHit);
-            else if (strategy == "temp2")
+            if (strategy == "temp2")
                 decision = _policy.DecideTwoState(_cfg, slowNow, snap.Cpu, load.Average, gpuUtil.Average, gameHit);
-            else if (strategy == "fan" || strategy == "tempLegacy")
+            else if (strategy == "tempLegacy")
                 decision = _policy.DecideTemp(_cfg, slowNow, snap.Cpu, load.Average, gpuUtil.Average, gameHit);
+            else if (strategy == "custom")
+                decision = _policy.DecideCustomCurve(_cfg, slowNow, gameHit);
             else
                 decision = _policy.DecideSmartTemp(_cfg, slowNow, snap.Cpu, snap.Gpu, load.Average, gpuUtil.Average, gameHit);
+            if (strategy == "custom" && decision != null && decision.TargetLevel >= 0)
+                _customLevel = decision.TargetLevel;
 
-            if (!useFan && strategy == "fan" &&
-                (now - _lastFallbackLogAt).TotalSeconds >= 60)
+            bool boostActive = now < BoostUntil;
+            if (BoostUntil != NoDeadline && !boostActive)
             {
-                AppLog.Warn("风扇数据不可用（回退温度判定）：" + Fan.Describe());
-                _lastFallbackLogAt = now;
-            }
-            bool boostActive = BoostUntil != DateTime.MinValue && now < BoostUntil;
-            if (BoostUntil != DateTime.MinValue && !boostActive)
-            {
-                lock (_gate) { BoostUntil = DateTime.MinValue; _justEndedBoost = true; _policy.ResetTimers(); }
+                lock (_gate) { BoostUntil = NoDeadline; _justEndedBoost = true; _policy.ResetTimers(); }
                 AppLog.Info("强风助推时间到，自动交还智能温控");
             }
 
-            bool gameCooldownActive = _policy.GameCooldownUntil != DateTime.MinValue && now < _policy.GameCooldownUntil;
-            if (SkipWithoutTemperature(slowNow, useFan, gameHit, gameCooldownActive, boostActive, decision))
+            bool gameCooldownActive = now < _policy.GameCooldownUntil;
+            if (SkipWithoutTemperature(slowNow, gameHit, gameCooldownActive, boostActive, decision))
             {
-                if ((now - _lastNoTempWarnAt).TotalMinutes >= 5)
+                if ((now - _lastNoTempWarnAt) >= 300)
                 {
                     AppLog.Warn("没有可用的温度数据，跳过本次调节");
                     _lastNoTempWarnAt = now;
@@ -678,13 +727,15 @@ namespace MiPurifierNext
             }
 
             int fallbackHotLevel = ConfiguredLevel(_cfg, "control.favoriteLevel", 4);
-            int hotLevel = boostActive
-                ? fallbackHotLevel
-                : GameRuleCodec.ResolveHotLevel(activeRule, gameCooldownActive, _lastGameLevel, fallbackHotLevel);
+            int hotLevel;
+            if (boostActive) hotLevel = fallbackHotLevel;
+            else if (strategy == "custom" && !gameCooldownActive && decision != null && decision.TargetLevel >= 0)
+                hotLevel = GameRuleCodec.ClampLevel(decision.TargetLevel);
+            else hotLevel = GameRuleCodec.ResolveHotLevel(activeRule, gameCooldownActive, _lastGameLevel, fallbackHotLevel);
             string deviceState = GetDeviceState(status, hotLevel);
             if (boostActive)
             {
-                int remainMin = Math.Max(1, (int)Math.Ceiling((BoostUntil - now).TotalMinutes));
+                int remainMin = Math.Max(1, (int)Math.Ceiling((BoostUntil - now) / 60.0));
                 decision = new PolicyDecision
                 {
                     State = PurifierState.Hot, Source = "boost",
@@ -707,24 +758,34 @@ namespace MiPurifierNext
                 int initialLevel = MiIoClient.GetInt(status, "favorite_level", -1);
                 if (initialLevel >= 0) _lastAppliedHotLevel = initialLevel;
             }
+            else if (!_hasInitialState && strategy == "custom" && deviceState == "drift")
+            {
+                // 自定义曲线的档位随温度变化，启动时设备很可能停在“非当前档位”，不能判为手动干预。
+                _policy.State = PurifierState.Hot;
+                _hasInitialState = true;
+                lock (_gate) { State = _policy.State; }
+                _lastAppliedDeviceState = "hot";
+                int initialLevel = MiIoClient.GetInt(status, "favorite_level", -1);
+                if (initialLevel >= 0) _lastAppliedHotLevel = initialLevel;
+            }
             if (deviceState == "cool" || deviceState == "low")
             {
                 int observedLevel = MiIoClient.GetInt(status, "favorite_level", -1);
                 if (observedLevel >= 0) _lastAppliedHotLevel = observedLevel;
             }
 
-            bool recentApply = (now - _lastApplyAt).TotalSeconds < 25;
+            bool recentApply = (now - _lastApplyAt) < 25;
             string manualReason = null;
             if (dryRun)
             {
                 // 影子模式不下发设备，设备现状与决策不同属正常，不能判为手动干预
-                lock (_gate) { HoldUntil = DateTime.MinValue; }
+                lock (_gate) { HoldUntil = NoDeadline; }
             }
             else if (boostActive)
             {
                 manualReason = null;
             }
-            else if (ManualSuppressUntil != DateTime.MinValue && now < ManualSuppressUntil)
+            else if (now < ManualSuppressUntil)
             {
                 manualReason = null;
             }
@@ -749,21 +810,20 @@ namespace MiPurifierNext
                 {
                     _manualOverride = true;
                     _pendingManualKind = 0;
-                    _manualConfirmPending = false; _manualConfirmSince = DateTime.MinValue;
+                    _manualConfirmPending = false; _manualConfirmSince = NoDeadline;
                     _manualTargetKind = 0; _manualTargetMode = null; _manualTargetFavoriteLevel = -1;
-                    HoldUntil = DateTime.MinValue;
-                    BoostUntil = DateTime.MinValue;
+                    HoldUntil = NoDeadline;
+                    BoostUntil = NoDeadline;
                     _policy.ResetTimers();
                     _policy.ResetHistory();
                     Sensors.ResetHistory();
                 }
                 PersistManualOverride(true);
                 AppLog.Warn("检测到手动干预（" + manualReason + "），进入持续手动控制；点击恢复自动温控后才会重新接管");
-                Notify();
                 return;
             }
 
-            if ((now - _lastDebugStatusAt).TotalSeconds >= 15)
+            if ((now - _lastDebugStatusAt) >= 15)
             {
                 _lastDebugStatusAt = now;
                 double upSec = strategy == "temp2" ? _policy.Two.HotSeconds : _policy.Smart.UpSeconds;
@@ -779,14 +839,12 @@ namespace MiPurifierNext
             if (_justEndedBoost) { decision.ForceNow = true; _justEndedBoost = false; }
             int minApply = _cfg.GetInt("control.minApplyIntervalSec", 20);
             bool changed = deviceState != StateName(decision.State);
-            bool applyGapOk = decision.ForceNow || (now - _lastApplyAt).TotalSeconds >= minApply;
+            bool applyGapOk = decision.ForceNow || (now - _lastApplyAt) >= minApply;
             if (changed && applyGapOk)
             {
                 // 用户在决策期间发出的新命令优先；丢弃这次尚未下发的旧决定。
                 if (CommandChanged(commandVersion)) return;
-                string prefix = useFan
-                    ? string.Format(CultureInfo.InvariantCulture, "风扇 {0}% · {1} rpm · ", Fan.CpuDuty, Fan.CpuRpm)
-                    : (strategy == "fan" ? "风扇数据不可用（回退温度判定）· " : "");
+                if (StopRequested) return;
                 string cpuText = snap.Cpu.HasValue ? snap.Cpu.Value.ToString("N1", CultureInfo.InvariantCulture) : "--";
                 string gpuText = snap.Gpu.HasValue ? snap.Gpu.Value.ToString("N1", CultureInfo.InvariantCulture) : "--";
                 string slowText = slowNow.HasValue ? slowNow.Value.ToString("N1", CultureInfo.InvariantCulture) : "--";
@@ -794,12 +852,12 @@ namespace MiPurifierNext
                 string utilText = gpuUtil.Average.HasValue ? gpuUtil.Average.Value.ToString("N0", CultureInfo.InvariantCulture) : "--";
                 string gameText = !string.IsNullOrEmpty(gameHit) ? "[游戏锁 " + gameHit + "] " : "";
                 string line = string.Format(CultureInfo.InvariantCulture,
-                    "{0}{1}CPU 负载 {2}% · GPU 占用 {3}% · 温度 CPU {4}°C / GPU {5}°C（慢中值 {6}°C）→ {7} [{8}]",
-                    prefix, gameText, loadText, utilText, cpuText, gpuText, slowText, StateText(decision.State), decision.Reason);
+                    "{0}CPU 负载 {1}% · GPU 占用 {2}% · 温度 CPU {3}°C / GPU {4}°C（慢中值 {5}°C）→ {6} [{7}]",
+                    gameText, loadText, utilText, cpuText, gpuText, slowText, StateText(decision.State), decision.Reason);
                 if (dryRun)
                 {
-                    bool stateChanged = _lastShadowLogAt == DateTime.MinValue || decision.State != _lastShadowState;
-                    if (stateChanged || (now - _lastShadowLogAt).TotalSeconds >= 60)
+                    bool stateChanged = _lastShadowLogAt == NoDeadline || decision.State != _lastShadowState;
+                    if (stateChanged || (now - _lastShadowLogAt) >= 60)
                     {
                         AppLog.Info("[影子模式] " + line + "（不下发设备）");
                         _lastShadowLogAt = now;
@@ -816,13 +874,13 @@ namespace MiPurifierNext
                 {
                     try
                     {
-                        WriteDeviceState(decision.State, hotLevel);
+                        if (!WriteDeviceState(decision.State, hotLevel)) return;
                         lock (_gate)
                         {
                             State = decision.State;
                             DecisionSource = decision.Source;
                             LastDecisionReason = decision.Reason;
-                            _lastApplyAt = DateTime.Now;
+                            _lastApplyAt = NowSec();
                             _lastAppliedDeviceState = StateName(decision.State);
                             if (decision.State == PurifierState.Hot) _lastAppliedHotLevel = hotLevel;
                             else if (decision.State == PurifierState.Low) _lastAppliedHotLevel = ConfiguredLevel(_cfg, "control.lowLevel", 2);
@@ -834,7 +892,7 @@ namespace MiPurifierNext
                     {
                         // 单次下发失败不应直接断开连接造成每 3 秒重连死循环：限频到 minApply 后再重试
                         AppLog.Error("切换状态失败：" + ex.Message + "（保持连接，下个周期限频重试）");
-                        lock (_gate) { _lastApplyAt = DateTime.Now; }
+                        lock (_gate) { _lastApplyAt = NowSec(); }
                     }
                 }
             }
@@ -847,10 +905,9 @@ namespace MiPurifierNext
                     LastDecisionReason = decision.Reason;
                 }
             }
-            Notify();
         }
 
-        private bool StepManualControl(DateTime now, Dictionary<string, object> status)
+        private bool StepManualControl(double now, Dictionary<string, object> status)
         {
             int kind, ver, level;
             bool powerOn, confirm;
@@ -874,43 +931,46 @@ namespace MiPurifierNext
                 {
                     lock (_gate)
                     {
-                        _manualConfirmPending = false; _manualConfirmSince = DateTime.MinValue;
+                        _manualConfirmPending = false; _manualConfirmSince = NoDeadline;
                         _manualTargetKind = 0; _manualTargetMode = null; _manualTargetFavoriteLevel = -1;
                     }
                     AppLog.Info("手动控制状态已由设备确认");
-                    Notify();
                 }
-                else if (_manualConfirmSince != DateTime.MinValue && (now - _manualConfirmSince).TotalSeconds >= 10)
+                else if (_manualConfirmSince != NoDeadline && (now - _manualConfirmSince) >= 10)
                 {
                     lock (_gate)
                     {
-                        _manualConfirmPending = false; _manualConfirmSince = DateTime.MinValue;
+                        _manualConfirmPending = false; _manualConfirmSince = NoDeadline;
                         _manualTargetKind = 0; _manualTargetMode = null; _manualTargetFavoriteLevel = -1;
                     }
                     AppLog.Warn("手动控制命令未在 10 秒内得到设备状态确认，保持持续手动状态");
-                    Notify();
                 }
                 return true;
             }
-            if (_lastManualAttemptAt != DateTime.MinValue && (now - _lastManualAttemptAt).TotalSeconds < 2) return true;
+            if (_lastManualAttemptAt != NoDeadline && (now - _lastManualAttemptAt) < 2) return true;
             try
             {
-                if (kind == 1 || kind == 2)
+                lock (MiIoClient.DeviceWriteGate)
                 {
-                    _device.SetPower(powerOn);
-                }
-                else if (kind == 3)
-                {
-                    _device.SetMode(mode);
-                }
-                else if (kind == 4)
-                {
-                    if (!string.Equals(MiIoClient.GetString(status, "mode"), "favorite", StringComparison.OrdinalIgnoreCase))
+                    if (StopRequested) return true;
+                    if (kind == 1 || kind == 2)
                     {
-                        _device.SetMode("favorite");
-                        Thread.Sleep(250);
+                        _device.SetPower(powerOn);
                     }
-                    _device.SetLevel(level);
+                    else if (kind == 3)
+                    {
+                        _device.SetMode(mode);
+                    }
+                    else if (kind == 4)
+                    {
+                        if (!string.Equals(MiIoClient.GetString(status, "mode"), "favorite", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _device.SetMode("favorite");
+                            Thread.Sleep(250);
+                        }
+                        if (StopRequested) return true;
+                        _device.SetLevel(level);
+                    }
                 }
                 lock (_gate)
                 {
@@ -921,24 +981,23 @@ namespace MiPurifierNext
                         _manualConfirmSince = now;
                     }
                     // 保留上一次设备状态作为界面占位，只让缓存立即失效；新状态到达后再整体替换。
-                    _lastStatusTime = DateTime.MinValue;
+                    _lastStatusMono = NoDeadline;
                     _lastApplyAt = now;
                     LastDecisionReason = "手动控制中";
                     State = PurifierState.Cool;
                 }
-                _lastManualAttemptAt = DateTime.MinValue;
+                _lastManualAttemptAt = NoDeadline;
                 AppLog.Info("手动控制命令已下发，等待设备状态确认");
             }
             catch (Exception ex)
             {
                 _lastManualAttemptAt = now;
-                if ((now - _lastManualErrorAt).TotalSeconds >= 10)
+                if ((now - _lastManualErrorAt) >= 10)
                 {
                     _lastManualErrorAt = now;
                     AppLog.Error("手动控制命令下发失败，稍后重试：" + ex.Message);
                 }
             }
-            Notify();
             return true;
         }
 
@@ -969,7 +1028,7 @@ namespace MiPurifierNext
             lock (_gate) return _commandVersion != version;
         }
 
-        private bool EnsureConnected(DateTime now)
+        private bool EnsureConnected(double now)
         {
             if (Online && _device != null) return true;
             if (_connection == null)
@@ -981,10 +1040,10 @@ namespace MiPurifierNext
             // 界面读取快照时不持有这把状态锁。
             TryRediscover(now);
             int retry = _cfg.GetInt("lifecycle.retryIntervalSec", 30);
-            double offlineFor = _offlineSince == DateTime.MinValue ? 0 : (now - _offlineSince).TotalSeconds;
-            if ((now - _startedAt).TotalSeconds < 180 || offlineFor < 120) retry = 3;
+            double offlineFor = _offlineSince == NoDeadline ? 0 : (now - _offlineSince);
+            if ((now - _startedAt) < 180 || offlineFor < 120) retry = 3;
             else if (offlineFor < 600) retry = 10;
-            if ((now - _lastConnectAttempt).TotalSeconds < retry) return false;
+            if ((now - _lastConnectAttempt) < retry) return false;
             _lastConnectAttempt = now;
             string ip = _connection.Address;
             string token = _connection.Token;
@@ -1004,52 +1063,77 @@ namespace MiPurifierNext
             }
             lock (_gate) Online = true;
             RegisterSuccess();
-            ManualSuppressUntil = DateTime.Now.AddSeconds(30);
+            ManualSuppressUntil = NowSec() + 30;
             AppLog.Info("设备已连接");
             return true;
         }
 
-        private void TryRediscover(DateTime now)
+        private void TryRediscover(double now)
         {
             if (_connection == null) return;
-            if (_offlineSince == DateTime.MinValue) return;
-            int minGap = (now - _startedAt).TotalSeconds < 180 ? 5 : 60;
-            if ((now - _offlineSince).TotalSeconds < minGap) return;
-            if ((now - _lastDiscoverAt).TotalSeconds < minGap) return;
+            if (_offlineSince == NoDeadline) return;
+            int minGap = (now - _startedAt) < 180 ? 5 : 60;
+            if ((now - _offlineSince) < minGap) return;
+            if ((now - _lastDiscoverAt) < minGap) return;
             _lastDiscoverAt = now;
             long expected = _device != null && _device.DeviceId > 0 ? _device.DeviceId : _connection.DeviceId;
             if (expected <= 0) return; // 还没有已确认的 DID 时不做广播发现，避免锁到别的设备
             string found = _findOnLan(expected, 900);
             if (string.IsNullOrEmpty(found) || found == _connection.Address) return;
+            if (!VerifyRediscoveredCandidate(found, expected)) return;
             AppLog.Info("广播发现净化器在新地址，已自动切换");
             _connection = _connection.WithAddress(found);
             TrySaveConnection();
             SessionWatch.UpdateEndpoint(_connection.Address, _connection.Token,
-                _cfg.GetBool("lifecycle.powerOffAtShutdown", true));
+                _cfg.GetBool("lifecycle.powerOffAtShutdown", true), _connection.DeviceId);
+        }
+
+        // 广播发现未认证：候选新地址必须先用 token 通过 get_prop 认证探测，才能替换已保存连接与关机端点。
+        internal Func<string, string, long, bool> VerifyRediscoveredCandidateHook { get; set; }
+
+        private bool VerifyRediscoveredCandidate(string address, long expectedDeviceId)
+        {
+            Func<string, string, long, bool> hook = VerifyRediscoveredCandidateHook;
+            if (hook != null)
+            {
+                try { return hook(address, _connection.Token, expectedDeviceId); }
+                catch { return false; }
+            }
+            MiIoClient probe = null;
+            try
+            {
+                probe = new MiIoClient(address, _connection.Token, 800);
+                if (!probe.Connect()) return false;
+                if (probe.DeviceId <= 0 || probe.DeviceId != expectedDeviceId) return false;
+                Dictionary<string, object> status = probe.GetProp(new string[] { "power" });
+                return status != null && status.ContainsKey("power");
+            }
+            catch { return false; }
+            finally { if (probe != null) { try { probe.Close(); } catch { } } }
         }
 
         private void TrySaveConnection()
         {
-            if (_credentials == null || _connection == null) return;
+            if (!_persistConnection || _credentials == null || _connection == null) return;
             try { _credentials.Save(_connection); }
             catch { AppLog.Warn("设备连接地址更新未能保存"); }
         }
 
         private void MarkStatusFresh()
         {
-            DateTime stamp = DateTime.Now;
+            double mono = NowSec();
             lock (_gate)
             {
-                _lastStatusTime = stamp;
-                _lastTsRefresh = stamp;
+                _lastStatusMono = mono;
+                _lastTsRefresh = mono;
             }
         }
 
         private Dictionary<string, object> ReadStatusCached()
         {
-            DateTime now = DateTime.Now;
-            if (LastStatus != null && _lastStatusTime != DateTime.MinValue &&
-                (now - _lastStatusTime).TotalSeconds < _cfg.GetInt("control.statusCacheSec", 3))
+            double mono = NowSec();
+            if (LastStatus != null && _lastStatusMono != NoDeadline &&
+                (mono - _lastStatusMono) < _cfg.GetInt("control.statusCacheSec", 3))
                 return LastStatus;
             try
             {
@@ -1087,19 +1171,19 @@ namespace MiPurifierNext
 
         private void RegisterSuccess()
         {
-            if (_failStreak == 0 && _offlineSince == DateTime.MinValue) return;
-            if (_failStreak == 1 && _offlineSince == DateTime.MinValue)
+            if (_failStreak == 0 && _offlineSince == NoDeadline) return;
+            if (_failStreak == 1 && _offlineSince == NoDeadline)
             {
                 AppLog.Debug("单次无响应已恢复（不计为离线）");
             }
             else
             {
-                int secs = _offlineSince == DateTime.MinValue ? 0 :
-                    (int)Math.Round((DateTime.Now - _offlineSince).TotalSeconds);
+                int secs = _offlineSince == NoDeadline ? 0 :
+                    (int)Math.Round(NowSec() - _offlineSince);
                 AppLog.Info("设备恢复连接（离线约 " + secs + " 秒，连续失败 " + _failStreak + " 次）");
             }
             _failStreak = 0;
-            _offlineSince = DateTime.MinValue;
+            _offlineSince = NoDeadline;
         }
 
         private void RegisterFailure(string where, string message)
@@ -1110,9 +1194,9 @@ namespace MiPurifierNext
                 AppLog.Debug(where + "：" + message + "（首次无响应，已自动重试）");
                 return;
             }
-            if (_offlineSince == DateTime.MinValue) _offlineSince = DateTime.Now;
-            DateTime now = DateTime.Now;
-            if ((now - _lastOfflineLogAt).TotalSeconds < 300) return;
+            if (_offlineSince == NoDeadline) _offlineSince = NowSec();
+            double now = NowSec();
+            if ((now - _lastOfflineLogAt) < 300) return;
             _lastOfflineLogAt = now;
             bool pingOk = PingHost(_connection == null ? "" : _connection.Address);
             AppLog.Warn(string.Format(CultureInfo.InvariantCulture,
@@ -1131,32 +1215,41 @@ namespace MiPurifierNext
             catch { return false; }
         }
 
-        private void WriteDeviceState(PurifierState st, int hotLevel)
+        private bool WriteDeviceState(PurifierState st, int hotLevel)
         {
-            Dictionary<string, object> status = _device.GetProp(new string[] { "power" });
-            if (MiIoClient.GetString(status, "power") != "on")
+            lock (MiIoClient.DeviceWriteGate)
             {
-                _device.SetPower(true);
-                Thread.Sleep(400);
+                if (StopRequested) return false;
+                Dictionary<string, object> status = _device.GetProp(new string[] { "power" });
+                if (MiIoClient.GetString(status, "power") != "on")
+                {
+                    if (StopRequested) return false;
+                    _device.SetPower(true);
+                    Thread.Sleep(400);
+                }
+                if (StopRequested) return false;
+                if (st == PurifierState.Hot)
+                {
+                    _device.SetMode("favorite");
+                    Thread.Sleep(250);
+                    if (StopRequested) return false;
+                    _device.SetLevel(hotLevel);
+                }
+                else if (st == PurifierState.Low)
+                {
+                    _device.SetMode("favorite");
+                    Thread.Sleep(250);
+                    if (StopRequested) return false;
+                    _device.SetLevel(ConfiguredLevel(_cfg, "control.lowLevel", 2));
+                }
+                else
+                {
+                    _device.SetMode("silent");
+                }
+                // 保留上一次设备状态作为界面占位，只让缓存失效（同手动下发路径），新状态到达后整体替换。
+                _lastStatusMono = NoDeadline;
+                return true;
             }
-            if (st == PurifierState.Hot)
-            {
-                _device.SetMode("favorite");
-                Thread.Sleep(250);
-                _device.SetLevel(hotLevel);
-            }
-            else if (st == PurifierState.Low)
-            {
-                _device.SetMode("favorite");
-                Thread.Sleep(250);
-                _device.SetLevel(ConfiguredLevel(_cfg, "control.lowLevel", 2));
-            }
-            else
-            {
-                _device.SetMode("silent");
-            }
-            // 保留上一次设备状态作为界面占位，只让缓存失效（同手动下发路径），新状态到达后整体替换。
-            _lastStatusTime = DateTime.MinValue;
         }
 
         private string GetDeviceState(Dictionary<string, object> st, int hotLevel)
@@ -1187,7 +1280,7 @@ namespace MiPurifierNext
         {
             if (st == PurifierState.Hot)
             {
-                int fav = ConfiguredLevel(_cfg, "control.favoriteLevel", 4);
+                int fav = (_strategy == "custom" && _customLevel >= 0) ? _customLevel : ConfiguredLevel(_cfg, "control.favoriteLevel", 4);
                 return "最爱模式 " + AreaText(fav) + " ㎡（" + fav + " 档）";
             }
             if (st == PurifierState.Low)
@@ -1205,44 +1298,25 @@ namespace MiPurifierNext
             return (baseArea + step * (level - 1)).ToString("N1", CultureInfo.InvariantCulture);
         }
 
-        public string TrayStatus()
-        {
-            try
-            {
-                ControllerSnapshot s = GetSnapshot();
-                if (!s.Online) return "设备离线，正在重试…";
-                string st = StateText(s.State);
-                string temp = s.SlowTemp.HasValue
-                    ? s.SlowTemp.Value.ToString("N1", CultureInfo.InvariantCulture) + "°C" : "温度 --";
-                string fan = Fan.IsFresh(_cfg.GetInt("control.fanStaleSec", 20))
-                    ? " · 风扇 " + Fan.CpuDuty + "%" : "";
-                string tag = s.IsBoosting ? "强风助推中" : (s.IsPaused ? "已暂停自动控制" : st);
-                return "在线 · " + tag + " · " + temp + fan;
-            }
-            catch { return "状态读取失败"; }
-        }
-
         public string ProbeReport()
         {
             // 这是只读诊断快照：绝不在这里打开套接字或替换控制器拥有的设备连接。
             ControllerSnapshot s = GetSnapshot();
             StringBuilder sb = new StringBuilder();
-            sb.AppendLine("========== 连接自检（净控开源版）==========");
+            sb.AppendLine("========== 连接自检（净控）==========");
             sb.AppendLine("说明：以下为控制循环最近一次状态，不额外访问设备。");
             sb.AppendLine("策略：" + _strategy +
                           "    影子模式：" + (s.DryRun ? "开（不下发控制）" : "关"));
             sb.AppendLine("设备连接：已由当前 Windows 用户加密保存（地址和令牌不显示）");
             if (s.Online)
             {
-                double age = s.LastStatusTime == DateTime.MinValue ? -1 :
-                    Math.Max(0, (DateTime.Now - s.LastStatusTime).TotalSeconds);
+                double age = s.StatusAgeSeconds < 0 ? -1 : Math.Max(0, s.StatusAgeSeconds);
                 sb.AppendLine("连接：在线" + (age >= 0 ? "；最近状态 " + age.ToString("N0", CultureInfo.InvariantCulture) + " 秒前" : "；等待状态"));
             }
             else sb.AppendLine("连接：离线或正在重连");
             sb.AppendLine("CPU 温度：" + (s.CpuTemp.HasValue ? s.CpuTemp.Value.ToString("N1", CultureInfo.InvariantCulture) + " °C" : "读取失败"));
             sb.AppendLine("GPU 温度：" + (s.GpuTemp.HasValue ? s.GpuTemp.Value.ToString("N1", CultureInfo.InvariantCulture) + " °C" : "读取失败"));
             sb.AppendLine("CPU 负载：" + (s.CpuLoad.HasValue ? s.CpuLoad.Value.ToString("N0", CultureInfo.InvariantCulture) + " %" : "--"));
-            sb.AppendLine("风扇通道：" + Fan.Describe());
             if (s.LastStatus != null && s.LastStatus.Count > 0)
             {
                 Dictionary<string, object> st = s.LastStatus;
@@ -1255,10 +1329,5 @@ namespace MiPurifierNext
             return sb.ToString();
         }
 
-        private void Notify()
-        {
-            Action h = OnUpdated;
-            if (h != null) h();
-        }
     }
 }

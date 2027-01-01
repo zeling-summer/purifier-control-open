@@ -13,8 +13,8 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
 }
 if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$') { throw "版本号格式无效：$Version" }
 
-$exe = Join-Path $root '净控开源版.exe'
-if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "缺少 净控开源版.exe，请先运行 build.ps1。" }
+$exe = Join-Path $root '净控.exe'
+if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "缺少 净控.exe，请先运行 build.ps1。" }
 $fileVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
 if (-not $fileVersion.ProductVersion.StartsWith($Version, [StringComparison]::OrdinalIgnoreCase)) {
     throw "exe 版本 $($fileVersion.ProductVersion) 与打包版本 $Version 不一致。"
@@ -28,22 +28,23 @@ $stage = Join-Path $env:TEMP ('PurifierControlOpenPackage-' + [Guid]::NewGuid().
 
 try {
     New-Item -ItemType Directory -Path (Join-Path $stage 'icons') -Force | Out-Null
-    Copy-Item -LiteralPath $exe -Destination (Join-Path $stage '净控开源版.exe') -Force
+    Copy-Item -LiteralPath $exe -Destination (Join-Path $stage '净控.exe') -Force
     Copy-Item -LiteralPath (Join-Path $root 'icons\purifier-control-open.ico') -Destination (Join-Path $stage 'icons\purifier-control-open.ico') -Force
-    foreach ($name in @('install.ps1', 'install.cmd', 'uninstall.ps1', 'uninstall.cmd', 'README.md', 'README.en.md', 'LICENSE', 'config.example.json', 'CONTRIBUTING.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md')) {
+    foreach ($name in @('install.ps1', 'install.cmd', 'uninstall.ps1', 'uninstall.cmd', 'README.md', 'LICENSE', 'config.example.json', 'CONTRIBUTING.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md')) {
         Copy-Item -LiteralPath (Join-Path $root $name) -Destination (Join-Path $stage $name) -Force
     }
     New-Item -ItemType Directory -Path (Join-Path $stage 'docs\images') -Force | Out-Null
-    foreach ($doc in @('quick-start.md', 'supported-devices.md', 'troubleshooting.md', 'getting-token.md', 'privacy.md')) {
+    foreach ($doc in @('quick-start.md', 'supported-devices.md', 'troubleshooting.md', 'getting-token.md', 'connection-guide.md', 'privacy.md')) {
         Copy-Item -LiteralPath (Join-Path $root ('docs\' + $doc)) -Destination (Join-Path $stage ('docs\' + $doc)) -Force
     }
     Copy-Item -Path (Join-Path $root 'docs\images\*.png') -Destination (Join-Path $stage 'docs\images') -Force
 
     $required = @(
-        '净控开源版.exe', 'icons\purifier-control-open.ico', 'install.ps1', 'install.cmd', 'uninstall.ps1',
-        'uninstall.cmd', 'README.md', 'README.en.md', 'LICENSE', 'config.example.json',
-        'docs\quick-start.md', 'docs\supported-devices.md', 'docs\troubleshooting.md', 'docs\getting-token.md', 'docs\privacy.md',
-        'docs\images\main-window.png', 'docs\images\connection-wizard.png'
+        '净控.exe', 'icons\purifier-control-open.ico', 'install.ps1', 'install.cmd', 'uninstall.ps1',
+        'uninstall.cmd', 'README.md', 'LICENSE', 'config.example.json',
+        'docs\quick-start.md', 'docs\supported-devices.md', 'docs\troubleshooting.md', 'docs\getting-token.md', 'docs\connection-guide.md', 'docs\privacy.md',
+        'docs\images\main-window.png', 'docs\images\connection-wizard.png', 'docs\images\connection-wizard-error.png',
+        'docs\images\connection-guide.png', 'docs\images\settings-connection.png', 'docs\images\settings-advanced.png'
     )
     foreach ($relative in $required) {
         if (-not (Test-Path -LiteralPath (Join-Path $stage $relative))) { throw "发布包缺少文件：$relative" }
@@ -53,7 +54,7 @@ try {
         $_.FullName -match '\\\.scratch\\|\\logs\\|\\回退备份\\'
     }
     if ($forbidden) { throw ("发布暂存区发现不应发布的文件：" + (($forbidden | ForEach-Object { $_.Name }) -join ', ')) }
-    $forbiddenExe = Get-ChildItem -LiteralPath $stage -Recurse -File -Filter '*.exe' | Where-Object { $_.Name -ne '净控开源版.exe' }
+    $forbiddenExe = Get-ChildItem -LiteralPath $stage -Recurse -File -Filter '*.exe' | Where-Object { $_.Name -ne '净控.exe' }
     if ($forbiddenExe) { throw ("发布暂存区发现额外 exe：" + (($forbiddenExe | ForEach-Object { $_.Name }) -join ', ')) }
 
     if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }

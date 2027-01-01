@@ -18,6 +18,25 @@ namespace MiPurifierNext
         private static readonly Regex UserPathPattern = new Regex(@"(?i)[A-Z]:\\Users\\[^\\\s\r\n]+", RegexOptions.Compiled);
         private static readonly Regex TokenPattern = new Regex(@"\b[0-9a-fA-F]{32}\b", RegexOptions.Compiled);
         private static readonly Regex Ipv4Pattern = new Regex(@"\b(?:\d{1,3}\.){3}\d{1,3}\b", RegexOptions.Compiled);
+        private static readonly string UserProfilePath = SafeUserProfile();
+        private static readonly string UserNameValue = SafeUserName();
+        private static string _dataRoot;
+
+        private static string SafeUserProfile()
+        {
+            try { return Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) ?? ""; } catch { return ""; }
+        }
+
+        private static string SafeUserName()
+        {
+            try { return Environment.UserName ?? ""; } catch { return ""; }
+        }
+
+        private static string ReplaceIgnoreCase(string text, string find, string replacement)
+        {
+            if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(find)) return text;
+            return Regex.Replace(text, Regex.Escape(find), replacement, RegexOptions.IgnoreCase);
+        }
 
         private static int Rank(string level)
         {
@@ -36,6 +55,12 @@ namespace MiPurifierNext
             lock (Gate)
             {
                 _dir = dir;
+                try
+                {
+                    string trimmed = (dir ?? "").TrimEnd('\\', '/');
+                    _dataRoot = trimmed.Length > 0 ? Path.GetDirectoryName(trimmed) : null;
+                }
+                catch { _dataRoot = null; }
                 _minRank = Rank(minLevel);
                 _keepDays = keepDays < 1 ? 14 : keepDays;
                 _console = console;
@@ -50,10 +75,21 @@ namespace MiPurifierNext
             lock (Gate) { _minRank = Rank(minLevel); }
         }
 
+        public static void SetKeepDays(int keepDays)
+        {
+            lock (Gate) { _keepDays = keepDays < 1 ? 14 : keepDays; }
+        }
+
         internal static string Redact(string text)
         {
             if (string.IsNullOrEmpty(text)) return text ?? "";
             string redacted = UserPathPattern.Replace(text, "%USERPROFILE%");
+            redacted = ReplaceIgnoreCase(redacted, UserProfilePath, "%USERPROFILE%");
+            redacted = ReplaceIgnoreCase(redacted, _dataRoot, "%LOCALAPPDATA%\\PurifierControlOpen");
+            if (!string.IsNullOrEmpty(UserNameValue))
+                redacted = Regex.Replace(redacted,
+                    @"(?i)(?<![A-Za-z0-9_])" + Regex.Escape(UserNameValue) + @"(?![A-Za-z0-9_])",
+                    "[redacted-user]");
             redacted = TokenPattern.Replace(redacted, "[redacted-token]");
             redacted = Ipv4Pattern.Replace(redacted, "[redacted-ip]");
             return redacted;

@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -21,6 +20,10 @@ namespace MiPurifierNext
         private readonly string _root;
         private UiCompactForm _form;
         private UiCompactTrayMenuForm _trayMenu;
+        private UiDetailsDialog _detailsPopup;
+        private bool _dialogOpen;
+        private System.Windows.Forms.Timer _dismissTimer;
+        private int _dismissAttempts;
         private NotifyIcon _tray;
         private Icon _trayIcon;
         private Icon _dynamicTrayIcon;
@@ -29,8 +32,11 @@ namespace MiPurifierNext
         private SynchronizationContext _uiContext;
         private volatile bool _disposed;
         private bool _closeHintShown;
-        private DateTime _suppressTrayOpenUntil = DateTime.MinValue;
-        private DateTime _lastDismissUtc = DateTime.MinValue;
+        private double _suppressTrayOpenUntil = double.NegativeInfinity;
+        private double _lastDismissMono = double.NegativeInfinity;
+        private const int UpdateCheckDelaySeconds = 15;
+        private int _updateCheckCountdown;
+        private string _updateReleaseUrl;
 
         public AppUi(Controller ctl, AppConfig cfg, string root, string version, CredentialStore credentials)
         {
@@ -39,6 +45,7 @@ namespace MiPurifierNext
             _credentials = credentials;
             _root = root;
             ApplyCurrentUiTheme();
+            _updateCheckCountdown = _cfg.GetBool("update.autoCheck", true) ? UpdateCheckDelaySeconds : 0;
         }
 
         public void SetTrayPinned()
@@ -75,19 +82,25 @@ namespace MiPurifierNext
                 _tray.Icon = _trayIcon != null ? _trayIcon : SystemIcons.Application;
             }
             catch { _tray.Icon = SystemIcons.Application; }
-            _tray.Text = "净控开源版";
+            _tray.Text = "净控";
             _tray.Visible = true;
             _tray.MouseUp += delegate(object sender, MouseEventArgs e)
             {
                 try
                 {
+                    if (_dialogOpen)
+                    {
+                        // 模态窗口打开时右键托盘仍可用：先关掉当前对话框，再弹托盘菜单。
+                        if (e.Button == MouseButtons.Right) { _dismissAttempts = 0; DismissDialogsAndShowTrayMenu(); }
+                        return;
+                    }
                     if (e.Button == MouseButtons.Left)
                     {
-                        if (DateTime.UtcNow >= _suppressTrayOpenUntil)
+                        if (PolicyEngine.MonotonicSec() >= _suppressTrayOpenUntil)
                         {
                             // 点托盘时浮窗通常已先被 OnDeactivate→Dismiss 藏掉；用“刚隐藏”的时间判定这次点击是“关闭”，别再重新打开。
-                            if ((DateTime.UtcNow - _lastDismissUtc).TotalMilliseconds < 500) { _lastDismissUtc = DateTime.MinValue; return; }
-                            if (_form != null && !_form.IsDisposed && _form.Visible) { _lastDismissUtc = DateTime.MinValue; HideMain(); return; }
+                            if ((PolicyEngine.MonotonicSec() - _lastDismissMono) < 0.5) { _lastDismissMono = double.NegativeInfinity; return; }
+                            if (_form != null && !_form.IsDisposed && _form.Visible) { _lastDismissMono = double.NegativeInfinity; HideMain(); return; }
                             ShowMain();
                         }
                     }
@@ -95,6 +108,8 @@ namespace MiPurifierNext
                 }
                 catch (Exception ex) { AppLog.Error("托盘操作失败：" + ex.Message); }
             };
+            _tray.BalloonTipClicked += delegate { OpenUpdateReleasePage(); };
+            _tray.BalloonTipClosed += delegate { _updateReleaseUrl = null; };
             Refresh();
             SetTrayPinned();
             AppLog.Info("托盘图标已创建（动态温度图标，回退：icons\\purifier-control-open.ico）");
@@ -111,7 +126,7 @@ namespace MiPurifierNext
                 if (_disposed) return;
                 SynchronizationContext captured = _uiContext;
                 if (captured == null) return;
-                try { captured.Post(delegate { if (!_disposed) { try { Refresh(); } catch { } } }, null); }
+                try { captured.Post(delegate { if (!_disposed) { try { MiPurifierNext.Ui.UiCompactPalette.InvalidateThemeCache(); Refresh(); } catch { } } }, null); }
                 catch { }
             };
             try { SystemEvents.UserPreferenceChanged += _themeHandler; }
@@ -132,32 +147,41 @@ namespace MiPurifierNext
         private UiDataInput BuildDataInput(ControllerSnapshot snapshot)
         {
             ControllerSnapshot state = snapshot ?? new ControllerSnapshot();
-            string strategy = state.ActiveStrategy ?? "temp";
-            bool fanStrategy = strategy == "fan";
-            bool threeStage = fanStrategy || (strategy == "temp" && _cfg.GetInt("control.stStages", 3) >= 3);
+            string strategy = state.ActiveStrategy ?? "temp2";
+            bool threeStage = strategy == "temp" && _cfg.GetInt("control.stStages", 3) >= 3;
             string modeShort;
-            if (fanStrategy) modeShort = "风扇三档";
-            else if (strategy == "temp") modeShort = threeStage ? "智能三档" : "智能两态";
+            if (strategy == "temp") modeShort = threeStage ? "智能三档" : "智能两态";
             else if (strategy == "temp2") modeShort = "两态温控";
             else if (strategy == "tempLegacy") modeShort = "经典两态";
+            else if (strategy == "custom") modeShort = "自定义曲线";
             else modeShort = "温控";
-            double high, low;
-            if (strategy == "temp2" || strategy == "tempLegacy")
+            string highText, lowText;
+            if (strategy == "custom")
             {
-                low = _cfg.GetNum("control.tempOffC", 64);
-                high = _cfg.GetNum("control.tempOnC", 68);
+                highText = "曲线";
+                lowText = "按温度";
             }
             else
             {
-                low = _cfg.GetNum("control.stLowOnC", 66);
-                high = _cfg.GetNum("control.stHighOnC", 72);
+                double high, low;
+                if (strategy == "temp2" || strategy == "tempLegacy")
+                {
+                    low = _cfg.GetNum("control.tempOffC", 64);
+                    high = _cfg.GetNum("control.tempOnC", 68);
+                }
+                else
+                {
+                    low = _cfg.GetNum("control.stLowOnC", 66);
+                    high = _cfg.GetNum("control.stHighOnC", 72);
+                }
+                highText = high.ToString("0.#", CultureInfo.InvariantCulture) + "°C";
+                lowText = low.ToString("0.#", CultureInfo.InvariantCulture) + "°C";
             }
             return new UiDataInput
             {
                 StrategyText = (state.DryRun ? "影子 · " : "") + modeShort,
-                HighThresholdText = high.ToString("0.#", CultureInfo.InvariantCulture) + "°C",
-                LowThresholdText = low.ToString("0.#", CultureInfo.InvariantCulture) + "°C",
-                FanLinkText = state.FanFresh ? (state.FanCpuDuty + "%") : "--",
+                HighThresholdText = highText,
+                LowThresholdText = lowText,
                 AreaBase = _cfg.GetNum("display.areaBase", 10.7),
                 AreaStep = _cfg.GetNum("display.areaStep", 1.26)
             };
@@ -166,6 +190,8 @@ namespace MiPurifierNext
         public void Refresh()
         {
             EnsureThemeSubscription();
+            _ctl.ResumePendingStart();
+            if (_form == null || _form.IsDisposed || !_form.Visible) ReloadConfigQuietIfChanged();
             ControllerSnapshot snapshot = _ctl.GetSnapshot();
             DateTime now = DateTime.Now;
             bool mainVisible = _form != null && !_form.IsDisposed && _form.Visible;
@@ -179,6 +205,47 @@ namespace MiPurifierNext
             if (_tray != null) UpdateTrayIcon(snapshot);
             if (_trayMenu != null && !_trayMenu.IsDisposed && _trayMenu.Visible)
                 _trayMenu.SetAutostart(AutostartInstalled());
+        }
+
+        // 启动约 15 秒后最多触发一次自动检查更新；由 Program.Main 的 1 秒 UI 定时器调用。
+        internal void TickUpdateCheck()
+        {
+            if (_updateCheckCountdown <= 0) return;
+            _updateCheckCountdown--;
+            if (_updateCheckCountdown > 0) return;
+            if (!_cfg.GetBool("update.autoCheck", true)) return;
+            try
+            {
+                UpdateCheck.CheckAsync(Program.Version, delegate(UpdateInfo info)
+                {
+                    SynchronizationContext context = _uiContext;
+                    if (context == null) return;
+                    try { context.Post(delegate { HandleAutoUpdateResult(info); }, null); } catch { }
+                });
+            }
+            catch (Exception ex) { AppLog.Warn("自动检查更新失败：" + ex.Message); }
+        }
+
+        private void HandleAutoUpdateResult(UpdateInfo info)
+        {
+            if (_disposed || info == null) return;
+            if (!info.Ok) { AppLog.Info("自动检查更新失败：" + (info.Error ?? "")); return; }
+            if (!info.UpdateAvailable) { AppLog.Info("已是最新版本 " + Program.Version); return; }
+            _updateReleaseUrl = info.ReleaseUrl;
+            AppLog.Info("发现新版本 " + info.LatestVersion + "（当前 " + Program.Version + "）");
+            if (_tray == null) return;
+            try
+            {
+                _tray.ShowBalloonTip(6000, "发现新版本 v" + info.LatestVersion, "点击此通知打开 GitHub 发布页下载。", ToolTipIcon.Info);
+            }
+            catch { }
+        }
+
+        private void OpenUpdateReleasePage()
+        {
+            string url = _updateReleaseUrl;
+            if (string.IsNullOrEmpty(url)) return;
+            if (UiNative.OpenExternalUrl(url)) _updateReleaseUrl = null;
         }
 
         private void UpdateTrayIcon(ControllerSnapshot snapshot)
@@ -226,6 +293,17 @@ namespace MiPurifierNext
 
         private void ReloadConfigIfChanged()
         {
+            ReloadConfigCore(false);
+        }
+
+        // 主窗隐藏时每秒检查：配置暂时读不到或用户手改 config.json 后也能自动重载，不弹模态框。
+        private void ReloadConfigQuietIfChanged()
+        {
+            ReloadConfigCore(true);
+        }
+
+        private void ReloadConfigCore(bool quiet)
+        {
             string error;
             if (!_cfg.ReloadIfChanged(out error))
             {
@@ -233,7 +311,7 @@ namespace MiPurifierNext
                 {
                     AppLog.Warn(error);
                     ApplyCurrentUiTheme();
-                    UiMessageBox.Info(error, "配置");
+                    if (!quiet) UiMessageBox.Info(error, "配置");
                 }
                 return;
             }
@@ -243,13 +321,14 @@ namespace MiPurifierNext
             {
                 AppLog.Warn(warning);
                 ApplyCurrentUiTheme();
-                UiMessageBox.Info(warning, "配置");
+                if (!quiet) UiMessageBox.Info(warning, "配置");
             }
         }
 
         public void ShowMain()
         {
             CloseTrayMenu();
+            CloseDetailsPopup();
             if (_form == null || _form.IsDisposed)
             {
                 _form = new UiCompactForm();
@@ -264,7 +343,7 @@ namespace MiPurifierNext
                 _form.ReconnectClicked += delegate { DoAction(_ctl.Reconnect, "重新连接设备"); };
                 _form.GamesClicked += delegate { CloseTrayMenu(); LoadCompactGameData(); };
                 _form.SettingsClicked += delegate { CloseTrayMenu(); ShowSettings(0); };
-                _form.HideRequested += delegate { _lastDismissUtc = DateTime.UtcNow; CloseTrayMenu(); };
+                _form.HideRequested += delegate { _lastDismissMono = PolicyEngine.MonotonicSec(); CloseTrayMenu(); };
                 _form.FormClosing += delegate(object s, FormClosingEventArgs e)
                 {
                     if (!Program.AllowClose) { e.Cancel = true; HideMain(); }
@@ -272,7 +351,7 @@ namespace MiPurifierNext
                 _form.Activated += delegate { ReloadConfigIfChanged(); };
             }
             ReloadConfigIfChanged();
-            if (!_form.Visible) _form.ShowControlView();
+            if (!_form.Visible && _form.View == UiCompactView.Control) _form.ShowControlView();
             ControllerSnapshot snapshot = _ctl.GetSnapshot();
             _form.SetConnectionConfigured(snapshot.HasConnection);
             _form.UpdateState(snapshot, DateTime.Now);
@@ -309,7 +388,7 @@ namespace MiPurifierNext
                 return false;
             }
             string warning = _ctl.ReloadConfig();
-            AppLog.Info("游戏规则已更新并立即生效（" + rules.Count + " 个，运行时不抢焦点=" + (noFocus ? "开" : "关") + "）");
+            AppLog.Info("游戏规则已更新并立即生效（" + rules.Count + " 个，游戏时小窗不切回桌面=" + (noFocus ? "开" : "关") + "）");
             if (!string.IsNullOrEmpty(warning)) AppLog.Warn(warning);
             return true;
         }
@@ -328,13 +407,13 @@ namespace MiPurifierNext
 
         private void ShowTrayMenu()
         {
-            CloseTrayMenu();
+            CloseAllPopups();
             UiCompactTrayMenuForm menu = new UiCompactTrayMenuForm();
             _trayMenu = menu;
             menu.SetAutostart(AutostartInstalled());
             menu.GamesButton.Click += delegate
             {
-                _suppressTrayOpenUntil = DateTime.UtcNow.AddMilliseconds(700);
+                _suppressTrayOpenUntil = PolicyEngine.MonotonicSec() + 0.7;
                 PostUi(delegate
                 {
                     CloseTrayMenu();
@@ -354,12 +433,63 @@ namespace MiPurifierNext
             if (_trayMenu != null && !_trayMenu.IsDisposed) { try { _trayMenu.Close(); } catch { } }
             _trayMenu = null;
         }
-        private void ToggleBoost()
+
+        private void CloseDetailsPopup()
         {
-            ControllerSnapshot snapshot = _ctl.GetSnapshot();
-            if (snapshot.IsBoosting) _ctl.CancelBoost(); else _ctl.BoostMinutes(30);
+            if (_detailsPopup != null && !_detailsPopup.IsDisposed) { try { _detailsPopup.Close(); } catch { } }
+            _detailsPopup = null;
         }
 
+        // 同一时间只允许一个应用窗口：打开托盘菜单 / 运行详情 / 设置前，先关掉其余弹窗并收起主窗口。
+        private void CloseAllPopups()
+        {
+            CloseTrayMenu();
+            CloseDetailsPopup();
+            if (_form != null && !_form.IsDisposed && _form.Visible)
+            {
+                try { _form.Hide(); } catch { }
+            }
+        }
+
+        // 对话框是模态的：Close() 后要等当前消息处理完、内层消息循环退出才会回到外层，
+        // 所以关掉一层后用 30ms UI 定时器再回来处理下一层（嵌套的向导/曲线/确认框也能处理），全部关完再弹托盘菜单。
+        private void DismissDialogsAndShowTrayMenu()
+        {
+            if (!_dialogOpen)
+            {
+                _dismissAttempts = 0;
+                ShowTrayMenu();
+                return;
+            }
+            if (++_dismissAttempts > 20) { _dismissAttempts = 0; return; }
+            Form top = null;
+            for (int i = Application.OpenForms.Count - 1; i >= 0; i--)
+            {
+                Form f = Application.OpenForms[i];
+                if (f == null || f == _form || !f.Visible) continue;
+                top = f;
+                break;
+            }
+            if (top == null) return;
+            try { top.Close(); } catch { _dismissAttempts = 0; return; }
+            ScheduleDismissRetry();
+        }
+
+        private void ScheduleDismissRetry()
+        {
+            if (_dismissTimer == null)
+            {
+                _dismissTimer = new System.Windows.Forms.Timer();
+                _dismissTimer.Interval = 30;
+                _dismissTimer.Tick += delegate
+                {
+                    _dismissTimer.Stop();
+                    try { DismissDialogsAndShowTrayMenu(); } catch { }
+                };
+            }
+            _dismissTimer.Stop();
+            _dismissTimer.Start();
+        }
         private void ToggleManualPower()
         {
             ControllerSnapshot s = _ctl.GetSnapshot();
@@ -395,60 +525,72 @@ namespace MiPurifierNext
         public void ShowGameList()
         {
             CloseTrayMenu();
+            CloseDetailsPopup();
             if (_form == null || _form.IsDisposed || !_form.Visible) ShowMain();
             LoadCompactGameData();
             _form.ShowGameListView();
         }
         private void ShowSettings(int initialTab)
         {
-            CloseTrayMenu();
+            CloseAllPopups();
             ApplyCurrentUiTheme();
-            using (SettingsForm dlg = new SettingsForm(_cfg, _ctl, _credentials, initialTab))
+            _dialogOpen = true;
+            try
             {
-                Form owner = _form != null && !_form.IsDisposed && _form.Visible ? _form : null;
-                if (owner != null)
+                using (SettingsForm dlg = new SettingsForm(_cfg, _ctl, _credentials, initialTab))
                 {
-                    dlg.StartPosition = FormStartPosition.CenterParent;
-                    dlg.ShowDialog(owner);
-                }
-                else
-                {
-                    dlg.StartPosition = FormStartPosition.CenterScreen;
+                    dlg.PlaceBottomRight();
+                    dlg.Shown += delegate { dlg.PlaceBottomRight(); };
                     dlg.ShowDialog();
                 }
             }
+            finally { _dialogOpen = false; }
             Refresh();
         }
         private void ShowDetails()
         {
+            CloseAllPopups();
             ApplyCurrentUiTheme();
             ControllerSnapshot snapshot = _ctl.GetSnapshot();
             UiMainView view = UiViewRules.Build(snapshot, DateTime.Now, BuildDataInput(snapshot), true);
-            using (UiDetailsDialog dlg = new UiDetailsDialog(view))
-            {
-                Form owner = _form != null && !_form.IsDisposed && _form.Visible ? _form : null;
-                dlg.PrepareToShow(owner);
-                if (owner != null) dlg.ShowDialog(owner); else dlg.ShowDialog();
-            }
+            UiDetailsDialog dlg = new UiDetailsDialog(view);
+            _detailsPopup = dlg;
+            dlg.FormClosed += delegate { if (ReferenceEquals(_detailsPopup, dlg)) _detailsPopup = null; };
+            dlg.ShowPopup(ShouldShowWithoutActivation(snapshot));
         }
 
         private void ConfirmExit()
         {
+            CloseAllPopups();
             ApplyCurrentUiTheme();
-            bool ok = UiMessageBox.Confirm(
-                "确定要退出净控开源版吗？\n\n退出后自动控制将停止，净化器保持当前档位不变（不会关闭）。\n正常 Windows 关机才会自动关闭净化器。",
-                "退出确认", false, true);
+            bool ok;
+            _dialogOpen = true;
+            try
+            {
+                ok = UiMessageBox.Confirm(
+                    "确定要退出净控吗？\n\n退出后自动控制将停止，净化器保持当前档位不变（不会关闭）。\n正常 Windows 关机才会自动关闭净化器。",
+                    "退出确认", false, false);
+            }
+            finally { _dialogOpen = false; }
             if (ok) Program.RequestExit();
         }
 
         private static string StartupLinkPath()
         {
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "净控开源版.lnk");
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "净控.lnk");
+        }
+
+        internal static bool IsOurShortcut(string path)
+        {
+            string appId = UiNative.ReadShortcutAppUserModelId(path);
+            return string.Equals(appId, Program.AppUserModelId, StringComparison.Ordinal);
         }
 
         public static bool AutostartInstalled()
         {
-            return File.Exists(StartupLinkPath());
+            string path = StartupLinkPath();
+            if (!File.Exists(path)) return false;
+            return IsOurShortcut(path);
         }
 
         private void NotifyTrayHideOnce()
@@ -458,23 +600,14 @@ namespace MiPurifierNext
             try
             {
                 if (_tray != null)
-                    _tray.ShowBalloonTip(3500, "净控开源版仍在后台控温",
-                        "点关闭或最小化只会收起窗口。右键托盘可选择「游戏名单」「运行详情」「开机自启」或「退出」，只有退出才会停止自动控制（不会关净化器）。",
+                {
+                    _updateReleaseUrl = null;
+                    _tray.ShowBalloonTip(3500, "净控仍在后台控温",
+                        "点窗口外、按 Esc 或再点托盘图标都会收起小窗。右键托盘可选择「游戏名单」「运行详情」「开机自启」或「退出」，只有退出才会停止自动控制（不会关净化器）。",
                         ToolTipIcon.Info);
+                }
             }
             catch { }
-        }
-
-        public static string DesktopShortcutPath()
-        {
-            string dir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-            if (string.IsNullOrEmpty(dir)) dir = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
-            return Path.Combine(dir, "净控开源版.lnk");
-        }
-
-        public static string StartMenuShortcutPath()
-        {
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "净控开源版.lnk");
         }
 
         public static string CreateShortcutLink(string lnkPath, string args, string description)
@@ -482,26 +615,15 @@ namespace MiPurifierNext
             string exe = Process.GetCurrentProcess().MainModule.FileName;
             string dir = Path.GetDirectoryName(exe);
             string ico = Path.Combine(dir, "icons", "purifier-control-open.ico");
-            Type t = Type.GetTypeFromProgID("WScript.Shell");
-            object shell = Activator.CreateInstance(t);
-            try
-            {
-                object link = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell,
-                    new object[] { lnkPath });
-                try
-                {
-                    t.InvokeMember("TargetPath", BindingFlags.SetProperty, null, link, new object[] { exe });
-                    t.InvokeMember("Arguments", BindingFlags.SetProperty, null, link, new object[] { args ?? "" });
-                    t.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, link, new object[] { dir });
-                    t.InvokeMember("Description", BindingFlags.SetProperty, null, link, new object[] { description ?? "净控开源版" });
-                    if (File.Exists(ico))
-                        t.InvokeMember("IconLocation", BindingFlags.SetProperty, null, link, new object[] { ico + ",0" });
-                    t.InvokeMember("Save", BindingFlags.InvokeMethod, null, link, null);
-                    if (File.Exists(ico)) { UiNative.SetShortcutIdentity(lnkPath, Program.AppUserModelId, ico + ",0"); UiNative.RefreshShellItem(lnkPath); }
-                }
-                finally { Marshal.ReleaseComObject(link); }
-            }
-            finally { Marshal.ReleaseComObject(shell); }
+            UiNative.CreateShortcut(
+                lnkPath,
+                exe,
+                args ?? "",
+                dir,
+                description ?? "净控",
+                File.Exists(ico) ? ico : null,
+                0,
+                Program.AppUserModelId);
             return lnkPath;
         }
 
@@ -509,7 +631,14 @@ namespace MiPurifierNext
         {
             try
             {
-                CreateShortcutLink(StartupLinkPath(), "-Hidden", "净控开源版 开机自启");
+                string p = StartupLinkPath();
+                if (File.Exists(p) && !IsOurShortcut(p))
+                {
+                    AppLog.Warn("启动文件夹里已有同名快捷方式且不属于本程序，未覆盖");
+                    UiMessageBox.Info("启动文件夹里已有一个同名的「净控.lnk」，它不属于本程序，没有被覆盖。\n如果要为净控开启开机自启，请先手动处理那个快捷方式。", "开机自启");
+                    return;
+                }
+                CreateShortcutLink(p, "-Hidden", "净控 开机自启");
                 AppLog.Info("已开启开机自启");
             }
             catch (Exception ex) { AppLog.Error("开启开机自启失败：" + ex.Message); }
@@ -520,7 +649,7 @@ namespace MiPurifierNext
             try
             {
                 string p = StartupLinkPath();
-                if (File.Exists(p)) File.Delete(p);
+                if (File.Exists(p) && IsOurShortcut(p)) File.Delete(p);
                 AppLog.Info("已关闭开机自启");
             }
             catch (Exception ex) { AppLog.Error("关闭开机自启失败：" + ex.Message); }
@@ -534,7 +663,9 @@ namespace MiPurifierNext
                 try { SystemEvents.UserPreferenceChanged -= _themeHandler; } catch { }
                 _themeHandler = null;
             }
+            if (_dismissTimer != null) { try { _dismissTimer.Stop(); _dismissTimer.Dispose(); } catch { } _dismissTimer = null; }
             CloseTrayMenu();
+            CloseDetailsPopup();
             if (_form != null && !_form.IsDisposed) { try { _form.Close(); _form.Dispose(); } catch { } }
             if (_tray != null) { try { _tray.Visible = false; _tray.Dispose(); } catch { } _tray = null; }
             if (_dynamicTrayIcon != null) { try { _dynamicTrayIcon.Dispose(); } catch { } _dynamicTrayIcon = null; }
