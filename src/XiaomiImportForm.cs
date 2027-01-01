@@ -22,6 +22,8 @@ namespace MiPurifierNext
 
     public sealed class XiaomiImportForm : Form
     {
+        private const int MaxQrImageDimension = 1024;
+        private const long MaxQrImagePixels = 1500000L;
         private readonly UiCompactPalette _palette;
         private readonly IXiaomiImportService _service;
         private readonly bool _ownsService;
@@ -237,9 +239,7 @@ namespace MiPurifierNext
             }
             try
             {
-                using (MemoryStream stream = new MemoryStream(challenge.QrImageBytes))
-                using (Image image = Image.FromStream(stream))
-                    _qrImage = new Bitmap(image);
+                _qrImage = LoadQrBitmap(challenge.QrImageBytes);
             }
             catch (Exception)
             {
@@ -527,6 +527,19 @@ namespace MiPurifierNext
         {
             StatusLabel.Text = text ?? "";
             StatusLabel.ForeColor = color;
+        }
+
+        private static Bitmap LoadQrBitmap(byte[] bytes)
+        {
+            using (MemoryStream stream = new MemoryStream(bytes))
+            using (Image image = Image.FromStream(stream, false, false))
+            {
+                if (image.Width <= 0 || image.Height <= 0 ||
+                    image.Width > MaxQrImageDimension || image.Height > MaxQrImageDimension ||
+                    (long)image.Width * image.Height > MaxQrImagePixels)
+                    throw new InvalidDataException("二维码图片尺寸超出限制。");
+                return new Bitmap(image);
+            }
         }
 
         private void ClearQrImage()

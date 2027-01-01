@@ -2086,6 +2086,30 @@ namespace MiPurifierNext.Tests
             }
             Check(verificationRequired, "securityStatus requires phone verification");
 
+            string[] malformedPayloads = new string[] { "{\"code\":0,\"securityStatus\":\"invalid\"}", "{\"code\":0,\"securityStatus\":null}" };
+            bool malformedStatusRejected = true;
+            for (int badIndex = 0; badIndex < malformedPayloads.Length; badIndex++)
+            {
+                string malformedPayload = malformedPayloads[badIndex];
+                FakeXiaomiTransport malformedStatus = new FakeXiaomiTransport();
+                malformedStatus.Handler = delegate(XiaomiHttpRequest req)
+                {
+                    if (req.Url.StartsWith("https://account.xiaomi.com/longPolling/loginUrl", StringComparison.Ordinal)) return JsonHttp(200, loginJson);
+                    if (req.Url == qrUrl) return ImageHttp(new byte[] { 1 }, "image/png");
+                    if (req.Url == lpUrl) return JsonHttp(200, malformedPayload);
+                    throw new InvalidOperationException("unexpected request");
+                };
+                bool thisRejected = false;
+                using (XiaomiQrLogin login = new XiaomiQrLogin(malformedStatus, delegate { return now; }))
+                {
+                    XiaomiQrChallenge challenge = login.Start();
+                    try { login.PollOnce(challenge, CancellationToken.None); }
+                    catch (XiaomiCloudException ex) { thisRejected = ex.Kind == XiaomiCloudErrorKind.Protocol; }
+                }
+                if (!thisRejected) malformedStatusRejected = false;
+            }
+            Check(malformedStatusRejected, "malformed securityStatus fails closed as protocol error");
+
             FakeXiaomiTransport unsafeQr = new FakeXiaomiTransport();
             unsafeQr.Handler = delegate(XiaomiHttpRequest req)
             {
@@ -2392,6 +2416,18 @@ namespace MiPurifierNext.Tests
                 form.Close();
             }
 
+            FakeXiaomiImportService oversized = new FakeXiaomiImportService();
+            oversized.QrBytes = MakeBlankPng(1100, 1100);
+            using (XiaomiImportForm form = new XiaomiImportForm(UiCompactPalette.Light, oversized))
+            {
+                form.StartPosition = FormStartPosition.Manual;
+                form.Location = new Point(-32000, -32000);
+                form.Show();
+                Check(WaitUntil(delegate { return form.UiState == XiaomiImportUiState.Error; }, 3000), "oversized QR image is rejected before decode");
+                Check(!form.QrHalo.Visible && form.QrPicture.Image == null && form.ImportActionButton.Text == "重试", "oversized QR is not displayed");
+                form.Close();
+            }
+
             FakeXiaomiImportService pending = new FakeXiaomiImportService();
             pending.QrBytes = MakeQrPng();
             using (ManualResetEvent gate = new ManualResetEvent(false))
@@ -2434,6 +2470,20 @@ namespace MiPurifierNext.Tests
                     "not-an-ip", "bad-token", true, "我的家");
                 Check(!form.ApplyImportedDevice(invalid) && form.AddressBox.Text == valid.Address && form.TokenBox.Text == valid.Token,
                     "invalid import is rejected without clobbering fields");
+            }
+        }
+
+        private static byte[] MakeBlankPng(int width, int height)
+        {
+            using (Bitmap bitmap = new Bitmap(width, height))
+            using (Graphics graphics = Graphics.FromImage(bitmap))
+            {
+                graphics.Clear(Color.White);
+                using (MemoryStream stream = new MemoryStream())
+                {
+                    bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+                    return stream.ToArray();
+                }
             }
         }
 

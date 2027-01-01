@@ -269,22 +269,36 @@ namespace MiPurifierNext
             return "";
         }
 
+        public static bool TryLong(Dictionary<string, object> data, string key, out long parsed)
+        {
+            parsed = 0;
+            object value;
+            if (data == null || !data.TryGetValue(key, out value) || value == null) return false;
+            if (value is long) { parsed = (long)value; return true; }
+            if (value is int) { parsed = (int)value; return true; }
+            if (value is decimal)
+            {
+                decimal number = (decimal)value;
+                if (decimal.Truncate(number) != number || number < long.MinValue || number > long.MaxValue) return false;
+                parsed = (long)number;
+                return true;
+            }
+            if (value is double)
+            {
+                double number = (double)value;
+                if (double.IsNaN(number) || double.IsInfinity(number) || Math.Truncate(number) != number ||
+                    number < long.MinValue || number > long.MaxValue) return false;
+                parsed = (long)number;
+                return true;
+            }
+            string text = value as string;
+            return text != null && long.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed);
+        }
+
         public static long Long(Dictionary<string, object> data, string key, long fallback)
         {
-            object value;
-            if (data == null || !data.TryGetValue(key, out value) || value == null) return fallback;
-            try
-            {
-                if (value is long) return (long)value;
-                if (value is int) return (int)value;
-                if (value is decimal) return (long)(decimal)value;
-                if (value is double) return (long)(double)value;
-                string text = value as string;
-                long parsed;
-                if (text != null && long.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed)) return parsed;
-            }
-            catch { }
-            return fallback;
+            long parsed;
+            return TryLong(data, key, out parsed) ? parsed : fallback;
         }
 
         public static bool Bool(Dictionary<string, object> data, string key, bool fallback)

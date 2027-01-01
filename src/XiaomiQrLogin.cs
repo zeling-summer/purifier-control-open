@@ -216,12 +216,17 @@ namespace MiPurifierNext
 
         private static void EnsureLoginAllowed(Dictionary<string, object> data)
         {
-            long securityStatus = XiaomiJson.Long(data, "securityStatus", 0);
-            if (securityStatus != 0)
-                throw new XiaomiCloudException(XiaomiCloudErrorKind.VerificationRequired, "小米账号要求额外验证，请在手机上完成后重新扫码。");
-            if (!data.ContainsKey("code"))
+            if (data.ContainsKey("securityStatus"))
+            {
+                long securityStatus;
+                if (!XiaomiJson.TryLong(data, "securityStatus", out securityStatus))
+                    throw new XiaomiCloudException(XiaomiCloudErrorKind.Protocol, "登录响应格式无法识别。");
+                if (securityStatus != 0)
+                    throw new XiaomiCloudException(XiaomiCloudErrorKind.VerificationRequired, "小米账号要求额外验证，请在手机上完成后重新扫码。");
+            }
+            long code;
+            if (!data.ContainsKey("code") || !XiaomiJson.TryLong(data, "code", out code))
                 throw new XiaomiCloudException(XiaomiCloudErrorKind.Protocol, "登录响应格式无法识别。");
-            long code = XiaomiJson.Long(data, "code", -1);
             if (code != 0)
                 throw new XiaomiCloudException(XiaomiCloudErrorKind.LoginRejected, "小米账号暂未接受登录请求，请稍后重试。");
         }
