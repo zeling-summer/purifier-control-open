@@ -27,3 +27,15 @@
         foreach ($obj in @($link, $item, $folder, $shell)) { if ($null -ne $obj) { try { [Runtime.InteropServices.Marshal]::ReleaseComObject($obj) | Out-Null } catch { } } }
     }
 }
+
+
+function ConvertTo-LongPath([string]$path) {
+    if ([string]::IsNullOrEmpty($path)) { return $path }
+    if (-not ('PurifierTest.LongPath' -as [type])) {
+        Add-Type -Namespace 'PurifierTest' -Name 'LongPath' -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern uint GetLongPathName(string lpszShortPath, System.Text.StringBuilder lpszLongPath, uint cchBuffer);'
+    }
+    $sb = New-Object System.Text.StringBuilder 1024
+    $n = [PurifierTest.LongPath]::GetLongPathName($path, $sb, $sb.Capacity)
+    if ($n -gt 0 -and $n -lt $sb.Capacity) { return $sb.ToString(0, [int]$n) }
+    return $path
+}

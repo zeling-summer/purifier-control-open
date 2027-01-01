@@ -60,12 +60,14 @@ function New-ForeignShortcut([string]$destination) {
 
 function Assert-Shortcut([string]$path, [string]$expectedArguments, [string]$expectedDescription) {
     $info = Get-ShortcutInspection $path
-    $expectedExe = Join-Path $installRoot '净控.exe'
-    $expectedIconPath = Join-Path $installRoot 'icons\purifier-control-open.ico'
+    # GitHub runner 的 TEMP 是 8.3 短路径（RUNNER~1），Shell 链接会还原成长路径，比较前统一。
+    $installRootLong = ConvertTo-LongPath $installRoot
+    $expectedExe = Join-Path $installRootLong '净控.exe'
+    $expectedIconPath = Join-Path $installRootLong 'icons\purifier-control-open.ico'
     if (-not [string]::Equals($info.Path, $expectedExe, [StringComparison]::OrdinalIgnoreCase)) { throw "shortcut target mismatch: $path => $($info.Path)" }
     if (-not [string]::Equals($info.IconPath, $expectedIconPath, [StringComparison]::OrdinalIgnoreCase) -or $info.IconIndex -ne 0) { throw "shortcut icon mismatch: $path => $($info.IconPath),$($info.IconIndex)" }
     if ($info.Arguments -ne $expectedArguments) { throw "shortcut arguments mismatch: $path => $($info.Arguments)" }
-    if (-not [string]::Equals($info.WorkingDirectory, $installRoot, [StringComparison]::OrdinalIgnoreCase)) { throw "shortcut working directory mismatch: $path => $($info.WorkingDirectory)" }
+    if (-not [string]::Equals($info.WorkingDirectory, $installRootLong, [StringComparison]::OrdinalIgnoreCase)) { throw "shortcut working directory mismatch: $path => $($info.WorkingDirectory)" }
     if ($info.Description -ne $expectedDescription) { throw "shortcut description mismatch: $path => $($info.Description)" }
     if (-not [string]::Equals($info.AppUserModelId, $appId, [StringComparison]::Ordinal)) { throw "shortcut identity mismatch: $path => $($info.AppUserModelId)" }
     $expectedRelaunchIcon = $expectedIconPath + ',0'
