@@ -3599,20 +3599,18 @@ namespace MiPurifierNext.Tests
             Check(!UpdateCheck.IsNewerVersion("v1.2.3.4", "1.0.0"), "four-part version is rejected");
             Check(UpdateCheck.NormalizeVersion("v1.2.3-beta") == "1.2.3", "prerelease suffix is ignored for display");
 
-            string json = "{\"tag_name\":\"v1.2.3\",\"html_url\":\"https://github.com/zeling-summer/purifier-control-open/releases/tag/v1.2.3\"}";
-            UpdateInfo newer = UpdateCheck.ParseLatestRelease(json, "1.0.0");
-            Check(newer.Ok && newer.UpdateAvailable && newer.LatestVersion == "1.2.3", "latest release JSON reports a newer version");
-            Check(newer.ReleaseUrl == "https://github.com/zeling-summer/purifier-control-open/releases/tag/v1.2.3", "release url comes from html_url");
-            UpdateInfo same = UpdateCheck.ParseLatestRelease(json, "1.2.3");
+            string location = "https://github.com/zeling-summer/purifier-control-open/releases/tag/v1.2.3";
+            UpdateInfo newer = UpdateCheck.ParseLatestRelease(location, "1.0.0");
+            Check(newer.Ok && newer.UpdateAvailable && newer.LatestVersion == "1.2.3", "latest release redirect reports a newer version");
+            Check(newer.ReleaseUrl == location, "release url comes from the redirect location");
+            UpdateInfo same = UpdateCheck.ParseLatestRelease(location, "1.2.3");
             Check(same.Ok && !same.UpdateAvailable, "same latest version is not an update");
-            UpdateInfo noTag = UpdateCheck.ParseLatestRelease("{\"html_url\":\"https://github.com/x\"}", "1.0.0");
-            Check(!noTag.Ok, "missing tag_name is a failed check");
-            UpdateInfo broken = UpdateCheck.ParseLatestRelease("not json", "1.0.0");
-            Check(!broken.Ok, "invalid JSON is a failed check");
-            UpdateInfo unsafeUrl = UpdateCheck.ParseLatestRelease("{\"tag_name\":\"v1.2.3\",\"html_url\":\"javascript:alert(1)\"}", "1.0.0");
-            Check(!unsafeUrl.Ok, "non-github release url is a failed check");
-            UpdateInfo noUrl = UpdateCheck.ParseLatestRelease("{\"tag_name\":\"v1.2.3\"}", "1.0.0");
-            Check(!noUrl.Ok, "missing html_url is a failed check");
+            UpdateInfo missing = UpdateCheck.ParseLatestRelease(null, "1.0.0");
+            Check(!missing.Ok, "missing release location is a failed check");
+            UpdateInfo foreign = UpdateCheck.ParseLatestRelease("https://example.com/foo/releases/tag/v1.2.3", "1.0.0");
+            Check(!foreign.Ok, "foreign release location is a failed check");
+            UpdateInfo badTag = UpdateCheck.ParseLatestRelease("https://github.com/zeling-summer/purifier-control-open/releases/tag/not-a-version", "1.0.0");
+            Check(!badTag.Ok, "non-version tag is a failed check");
         }
 
         private static void TestAutoUpdateCheckSchedule()

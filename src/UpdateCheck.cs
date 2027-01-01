@@ -1,11 +1,9 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Text;
 using System.Threading;
-using System.Web.Script.Serialization;
 
 namespace MiPurifierNext
 {
@@ -25,7 +23,9 @@ namespace MiPurifierNext
 
     internal static class UpdateCheck
     {
-        public const string LatestReleaseApiUrl = "https://api.github.com/repos/zeling-summer/purifier-control-open/releases/latest";
+        // GitHub 的 releases/latest 会 302 到 /releases/tag/<tag>；只读 Location 头，不下载页面，也不占用 API 额度。
+        public const string ReleasesLatestUrl = "https://github.com/zeling-summer/purifier-control-open/releases/latest";
+        public const string ReleasesTagPrefix = "https://github.com/zeling-summer/purifier-control-open/releases/tag/";
         public const int TimeoutMs = 8000;
 
         // 仅供测试替换；为 null 时走真实请求。
@@ -42,28 +42,31 @@ namespace MiPurifierNext
             }
             try
             {
-                HttpWebRequest request = (HttpWebRequest)WebRequest.Create(LatestReleaseApiUrl);
+                // 必须在 WebRequest.Create 之前设置：Create 时就会按当时的协议创建 ServicePoint。
+                try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
+                HttpWebRequest request = (HttpWebRequest)WebRequest.Create(ReleasesLatestUrl);
                 request.Method = "GET";
                 request.UserAgent = "PurifierControlOpen/" + (currentVersion ?? "");
-                request.Accept = "application/vnd.github+json";
+                request.AllowAutoRedirect = false;
                 request.ReadWriteTimeout = TimeoutMs;
                 request.KeepAlive = false;
-                try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
                 IAsyncResult asyncResult = request.BeginGetResponse(delegate(IAsyncResult ar)
                 {
                     UpdateInfo info;
                     try
                     {
-                        using (WebResponse response = request.EndGetResponse(ar))
-                        using (Stream stream = response.GetResponseStream())
-                        using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
+                        using (HttpWebResponse response = (HttpWebResponse)request.EndGetResponse(ar))
                         {
-                            info = ParseLatestRelease(reader.ReadToEnd(), currentVersion);
+                            info = ParseLatestRelease(response.Headers["Location"], currentVersion);
                         }
                     }
                     catch (WebException ex)
                     {
-                        info = UpdateInfo.Fail(ex.Status.ToString());
+                        HttpWebResponse redirect = ex.Response as HttpWebResponse;
+                        if (redirect != null && (redirect.StatusCode == HttpStatusCode.Found || redirect.StatusCode == HttpStatusCode.MovedPermanently))
+                            info = ParseLatestRelease(redirect.Headers["Location"], currentVersion);
+                        else
+                            info = UpdateInfo.Fail(ex.Status.ToString());
                     }
                     catch (Exception ex)
                     {
@@ -71,7 +74,7 @@ namespace MiPurifierNext
                     }
                     Deliver(done, info);
                 }, null);
-                // BeginGetResponse 不看 HttpWebRequest.Timeout：用线程池等待注册做 8 秒硬超时，超时即 Abort。
+                // BeginGetResponse 不看 HttpWebRequest.Timeout：用线程池等待注册做 8 秒硬超时，到时未完成就中断请求。
                 ThreadPool.RegisterWaitForSingleObject(asyncResult.AsyncWaitHandle, delegate
                 {
                     if (!asyncResult.IsCompleted) { try { request.Abort(); } catch { } }
@@ -129,33 +132,23 @@ namespace MiPurifierNext
             return latest.CompareTo(current) > 0;
         }
 
-        public static UpdateInfo ParseLatestRelease(string json, string currentVersion)
+        // 输入是 releases/latest 的 Location 头：必须是本仓库 /releases/tag/<版本> 地址。
+        public static UpdateInfo ParseLatestRelease(string location, string currentVersion)
         {
-            try
+            if (string.IsNullOrEmpty(location)) return UpdateInfo.Fail("missing release location");
+            if (!location.StartsWith(ReleasesTagPrefix, StringComparison.OrdinalIgnoreCase)) return UpdateInfo.Fail("unexpected release location");
+            string tag = location.Substring(ReleasesTagPrefix.Length).TrimEnd('/');
+            int cut = tag.IndexOfAny(new char[] { '?', '#' });
+            if (cut >= 0) tag = tag.Substring(0, cut);
+            if (ParseVersion(tag) == null) return UpdateInfo.Fail("invalid release tag");
+            return new UpdateInfo
             {
-                Dictionary<string, object> map = new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
-                if (map == null) return UpdateInfo.Fail("response is not a JSON object");
-                object tagValue;
-                if (!map.TryGetValue("tag_name", out tagValue)) return UpdateInfo.Fail("missing tag_name");
-                string tag = Convert.ToString(tagValue, CultureInfo.InvariantCulture) ?? "";
-                if (ParseVersion(tag) == null) return UpdateInfo.Fail("invalid tag_name");
-                object urlValue;
-                if (!map.TryGetValue("html_url", out urlValue)) return UpdateInfo.Fail("missing html_url");
-                string url = Convert.ToString(urlValue, CultureInfo.InvariantCulture) ?? "";
-                if (!url.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase)) return UpdateInfo.Fail("invalid html_url");
-                return new UpdateInfo
-                {
-                    Ok = true,
-                    UpdateAvailable = IsNewerVersion(tag, currentVersion),
-                    LatestVersion = NormalizeVersion(tag),
-                    ReleaseUrl = url,
-                    Error = ""
-                };
-            }
-            catch (Exception ex)
-            {
-                return UpdateInfo.Fail(ex.Message);
-            }
+                Ok = true,
+                UpdateAvailable = IsNewerVersion(tag, currentVersion),
+                LatestVersion = NormalizeVersion(tag),
+                ReleaseUrl = location,
+                Error = ""
+            };
         }
     }
 }

@@ -41,7 +41,7 @@ foreach ($needle in @(
 if ($publicText.Contains('净控开源版') -or $publicText.Contains('原程序')) { throw '公开文档仍包含旧名称「净控开源版」或「原程序」。' }
 if (-not $readmeText.Contains('## 更新')) { throw 'README 缺少「更新」小节。' }
 if ($readmeText.Contains('净控开源版.exe')) { throw 'README 仍指向旧 exe 名。' }
-if (-not $publicText.Contains('检查更新') -or -not $publicText.Contains('api.github.com')) { throw '公开文档缺少检查更新联网说明。' }
+if (-not $publicText.Contains('检查更新') -or -not $publicText.Contains('releases/latest')) { throw '公开文档缺少检查更新联网说明。' }
 if ($rawExample.IndexOf('"autoCheck"', [StringComparison]::Ordinal) -lt 0) { throw 'config.example.json 缺少 update.autoCheck。' }
 Write-Host '[PASS] documentation links, example config, token guide steps and privacy scan'
 exit 0

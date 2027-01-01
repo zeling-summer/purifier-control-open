@@ -12,7 +12,7 @@
 
 控制与发现只面向用户输入的或局域网发现的净化器地址和 UDP 54321。
 
-- 检查更新：启动约 15 秒后（可在 `config.json` 中把 `update.autoCheck` 设为 `false` 关闭）以及手动点「检查更新」时，会向 GitHub 的公开 Releases API 发一次 HTTPS 请求（`api.github.com`），只带程序名与版本号作为 User-Agent，不包含设备、账号或使用数据；响应解析后即丢弃。
+- 检查更新：启动约 15 秒后（可在 `config.json` 中把 `update.autoCheck` 设为 `false` 关闭）以及手动点「检查更新」时，会向 GitHub 的发布页 `github.com/zeling-summer/purifier-control-open/releases/latest` 发一次 HTTPS 请求（只看 302 跳转到的版本号，不下载页面），只带程序名与版本号作为 User-Agent，不包含设备、账号或使用数据。
 - 下载新版本时由用户自己的浏览器打开 GitHub 发布页；程序本身不下载、不安装更新。
 
 ## 日志与截图
