@@ -101,7 +101,7 @@ try {
     if (-not (Test-Path -LiteralPath $installedExe -PathType Leaf)) { throw 'installed exe missing' }
     if ((Get-Content -Raw -LiteralPath $installedExe) -ne 'release-one') { throw 'installed exe content mismatch' }
     if (-not (Test-Path -LiteralPath (Join-Path $installRoot 'uninstall.ps1') -PathType Leaf)) { throw 'installed uninstaller missing' }
-    foreach ($doc in @('docs\getting-token.md', 'docs\connection-guide.md', 'docs\THIRD_PARTY_NOTICES.md', 'docs\images\connection-guide.png', 'docs\images\xiaomi-import-qr.png', 'docs\images\xiaomi-import-devices.png')) {
+    foreach ($doc in @('docs\getting-token.md', 'docs\connection-guide.md', 'docs\THIRD_PARTY_NOTICES.md', 'docs\images\connection-guide.png', 'docs\images\xiaomi-import-qr.png', 'docs\images\xiaomi-import-devices.png', 'docs\images\manual-connection.png')) {
         if (-not (Test-Path -LiteralPath (Join-Path $installRoot $doc) -PathType Leaf)) { throw "installed docs missing: $doc" }
     }
     $shortcutName = '净控.lnk'

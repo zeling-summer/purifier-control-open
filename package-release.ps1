@@ -44,7 +44,7 @@ try {
         'uninstall.cmd', 'README.md', 'LICENSE', 'config.example.json',
         'docs\quick-start.md', 'docs\supported-devices.md', 'docs\troubleshooting.md', 'docs\getting-token.md', 'docs\connection-guide.md', 'docs\privacy.md', 'docs\THIRD_PARTY_NOTICES.md',
         'docs\images\main-window.png', 'docs\images\connection-wizard.png', 'docs\images\connection-wizard-error.png',
-        'docs\images\connection-guide.png', 'docs\images\settings-connection.png', 'docs\images\settings-advanced.png'
+        'docs\images\connection-guide.png', 'docs\images\manual-connection.png', 'docs\images\settings-connection.png', 'docs\images\settings-advanced.png'
     )
     foreach ($relative in $required) {
         if (-not (Test-Path -LiteralPath (Join-Path $stage $relative))) { throw "发布包缺少文件：$relative" }

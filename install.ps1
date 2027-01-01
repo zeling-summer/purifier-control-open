@@ -93,7 +93,7 @@ if (Test-Path -LiteralPath $sourceDocs -PathType Container) {
     if (Test-Path -LiteralPath $sourceImages -PathType Container) {
         $targetImages = Join-Path $targetDocs 'images'
         New-Item -ItemType Directory -Path $targetImages -Force | Out-Null
-        foreach ($image in @('main-window.png', 'connection-wizard.png', 'connection-wizard-error.png', 'connection-guide.png', 'xiaomi-import-qr.png', 'xiaomi-import-devices.png', 'settings-connection.png', 'settings-advanced.png')) {
+        foreach ($image in @('main-window.png', 'connection-wizard.png', 'connection-wizard-error.png', 'connection-guide.png', 'xiaomi-import-qr.png', 'xiaomi-import-devices.png', 'manual-connection.png', 'settings-connection.png', 'settings-advanced.png')) {
             $source = Join-Path $sourceImages $image
             if (Test-Path -LiteralPath $source -PathType Leaf) {
                 Copy-Item -LiteralPath $source -Destination (Join-Path $targetImages $image) -Force

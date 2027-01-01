@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Threading;
@@ -20,7 +19,7 @@ namespace MiPurifierNext
         Error = 6
     }
 
-    public sealed class XiaomiImportForm : Form
+    internal sealed class XiaomiScanPanel : UserControl
     {
         private const int MaxQrImageDimension = 1024;
         private const long MaxQrImagePixels = 1500000L;
@@ -30,7 +29,13 @@ namespace MiPurifierNext
         private int _generation;
         private CancellationTokenSource _cts;
         private Image _qrImage;
-        private bool _accepted;
+        private bool _disposed;
+        private string _actionText = "请稍候";
+        private bool _actionEnabled;
+        private bool _actionPrimary;
+        private string _statusText = "";
+        private Color _statusColor;
+        private bool _statusAlert;
 
         internal XiaomiImportUiState UiState { get; private set; }
         internal PictureBox QrPicture { get; private set; }
@@ -40,60 +45,52 @@ namespace MiPurifierNext
         internal ListBox DeviceList { get; private set; }
         internal Label ContentTitleLabel { get; private set; }
         internal Label ContentBodyLabel { get; private set; }
-        internal Label StatusLabel { get; private set; }
-        internal Button ImportActionButton { get; private set; }
-        internal Button CloseButton { get; private set; }
-        public XiaomiImportDevice SelectedDevice { get; private set; }
+        internal string PrimaryActionText { get { return _actionText; } }
+        internal bool PrimaryActionEnabled { get { return _actionEnabled; } }
+        internal bool PrimaryActionIsPrimary { get { return _actionPrimary; } }
+        internal string StatusText { get { return _statusText; } }
+        internal Color StatusColor { get { return _statusColor; } }
+        internal bool StatusAlert { get { return _statusAlert; } }
+        internal XiaomiImportDevice SelectedDevice
+        {
+            get { return DeviceList == null ? null : DeviceList.SelectedItem as XiaomiImportDevice; }
+        }
 
-        public XiaomiImportForm()
-            : this(UiCompactPalette.Current(), new XiaomiImportService(), true)
+        internal event Action StateChanged;
+        internal event Action<string, Color, bool> StatusChanged;
+        internal event Action<XiaomiImportDevice> VerifyRequested;
+
+        internal XiaomiScanPanel(UiCompactPalette palette)
+            : this(palette, new XiaomiImportService(), true)
         {
         }
 
-        internal XiaomiImportForm(UiCompactPalette palette, IXiaomiImportService service)
+        internal XiaomiScanPanel(UiCompactPalette palette, IXiaomiImportService service)
             : this(palette, service, false)
         {
         }
 
-        private XiaomiImportForm(UiCompactPalette palette, IXiaomiImportService service, bool ownsService)
+        private XiaomiScanPanel(UiCompactPalette palette, IXiaomiImportService service, bool ownsService)
         {
             _palette = palette ?? UiCompactPalette.Current();
             _service = service ?? new XiaomiImportService();
             _ownsService = ownsService;
+            _statusColor = _palette.Muted;
+            SetStyle(ControlStyles.Selectable, true);
             BuildUi();
-            FormClosing += delegate { CleanupOnClose(); };
+            SetState(XiaomiImportUiState.Loading);
         }
 
         private void BuildUi()
         {
-            Text = Program.ProductName + " · 从米家账号导入";
-            StartPosition = FormStartPosition.CenterParent;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
-            MinimizeBox = false;
-            ShowIcon = false;
-            ShowInTaskbar = false;
-            AutoScaleDimensions = new SizeF(96f, 96f);
-            AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(580, 608);
             BackColor = _palette.Background;
             ForeColor = _palette.Text;
             Font = UiTheme.Font(12f, FontStyle.Regular);
-            KeyPreview = true;
-
-            int left = 32;
-            int width = 516;
-            Controls.Add(NewLabel("从米家账号导入", left, 20, width, 34, UiTheme.Font(22f, FontStyle.Bold), _palette.Text));
-            Controls.Add(NewLabel("用米家 App 扫码并选择净化器。只读取你自己的家庭设备；账号会话仅本次使用，不会保存。",
-                left, 58, width, 44, UiTheme.Font(11.2f, FontStyle.Regular), _palette.Muted));
-
-            Panel divider = new Panel();
-            divider.Left = left; divider.Top = 108; divider.Width = width; divider.Height = 1;
-            divider.BackColor = _palette.Line;
-            Controls.Add(divider);
+            TabStop = true;
+            AccessibleName = "米家账号扫码连接";
 
             QrHalo = new Panel();
-            QrHalo.Left = 170; QrHalo.Top = 120; QrHalo.Width = 240; QrHalo.Height = 240;
+            QrHalo.Left = 138; QrHalo.Top = 4; QrHalo.Width = 240; QrHalo.Height = 240;
             QrHalo.BackColor = _palette.Card;
             QrHalo.Visible = false;
             QrPicture = new PictureBox();
@@ -106,13 +103,13 @@ namespace MiPurifierNext
             QrHalo.Controls.Add(QrPicture);
             Controls.Add(QrHalo);
 
-            ListTitleLabel = NewLabel("选择净化器", left, 118, width, 22, UiTheme.Font(11.5f, FontStyle.Bold), _palette.Text);
+            ListTitleLabel = NewLabel("选择净化器", 0, 0, 516, 22, UiTheme.Font(11.5f, FontStyle.Bold), _palette.Text);
             ListTitleLabel.Visible = false;
             ListTitleLabel.AccessibleRole = AccessibleRole.StaticText;
             Controls.Add(ListTitleLabel);
 
             DeviceList = new ListBox();
-            DeviceList.Left = left; DeviceList.Top = 144; DeviceList.Width = width; DeviceList.Height = 286;
+            DeviceList.Left = 0; DeviceList.Top = 26; DeviceList.Width = 516; DeviceList.Height = 334;
             DeviceList.Font = UiTheme.Font(11f, FontStyle.Regular);
             DeviceList.ForeColor = _palette.Text;
             DeviceList.BackColor = _palette.Card;
@@ -123,83 +120,49 @@ namespace MiPurifierNext
             DeviceList.DrawMode = DrawMode.OwnerDrawFixed;
             DeviceList.ItemHeight = 56;
             DeviceList.Visible = false;
+            DeviceList.TabIndex = 0;
             DeviceList.AccessibleName = "米家账号中的净化器";
-            DeviceList.AccessibleDescription = "列出账号中识别到的空气净化器；选择后可填入地址和令牌";
+            DeviceList.AccessibleDescription = "列出账号中识别到的空气净化器；选择后可验证并连接";
             DeviceList.DrawItem += DeviceListDrawItem;
             DeviceList.SelectedIndexChanged += delegate { OnDeviceSelectionChanged(); };
-            DeviceList.DoubleClick += delegate { AcceptSelectedDevice(); };
+            DeviceList.DoubleClick += delegate { PerformPrimaryAction(); };
             DeviceList.KeyDown += delegate(object sender, KeyEventArgs e)
             {
                 if (e.KeyCode == Keys.Enter)
                 {
-                    AcceptSelectedDevice();
+                    PerformPrimaryAction();
                     e.Handled = true;
                     e.SuppressKeyPress = true;
                 }
             };
             Controls.Add(DeviceList);
 
-            ContentTitleLabel = NewLabel("", 40, 172, 500, 34, UiTheme.Font(15.5f, FontStyle.Bold), _palette.Text);
+            ContentTitleLabel = NewLabel("", 8, 118, 500, 34, UiTheme.Font(15.5f, FontStyle.Bold), _palette.Text);
             ContentTitleLabel.TextAlign = ContentAlignment.MiddleCenter;
             ContentTitleLabel.Visible = false;
             ContentTitleLabel.AccessibleRole = AccessibleRole.StaticText;
             Controls.Add(ContentTitleLabel);
 
-            ContentBodyLabel = NewLabel("", 64, 214, 452, 96, UiTheme.Font(11f, FontStyle.Regular), _palette.Muted);
+            ContentBodyLabel = NewLabel("", 32, 160, 452, 96, UiTheme.Font(11f, FontStyle.Regular), _palette.Muted);
             ContentBodyLabel.TextAlign = ContentAlignment.MiddleCenter;
             ContentBodyLabel.Visible = false;
             ContentBodyLabel.AccessibleRole = AccessibleRole.StaticText;
             Controls.Add(ContentBodyLabel);
 
             QrHintLabel = NewLabel("打开米家 App，点右上角“+” → “扫一扫”\r\n在手机上确认后，会自动读取净化器列表。",
-                40, 374, 500, 54, UiTheme.Font(10.8f, FontStyle.Regular), _palette.Muted);
+                8, 250, 500, 54, UiTheme.Font(10.8f, FontStyle.Regular), _palette.Muted);
             QrHintLabel.TextAlign = ContentAlignment.MiddleCenter;
             QrHintLabel.Visible = false;
             QrHintLabel.AccessibleRole = AccessibleRole.StaticText;
             Controls.Add(QrHintLabel);
-
-            StatusLabel = NewLabel("", left, 444, width, 58, UiTheme.Font(10.8f, FontStyle.Regular), _palette.Muted);
-            StatusLabel.AccessibleName = "导入状态";
-            StatusLabel.AccessibleRole = AccessibleRole.StaticText;
-            Controls.Add(StatusLabel);
-
-            Panel footerLine = new Panel();
-            footerLine.Left = left; footerLine.Top = 518; footerLine.Width = width; footerLine.Height = 1;
-            footerLine.BackColor = _palette.Line;
-            Controls.Add(footerLine);
-
-            CloseButton = NewSecondaryButton("关闭", 272, 536, 110, 40);
-            CloseButton.TabIndex = 2;
-            CloseButton.DialogResult = DialogResult.Cancel;
-            CloseButton.AccessibleName = "关闭并返回手动连接";
-            Controls.Add(CloseButton);
-
-            ImportActionButton = NewPrimaryButton("刷新二维码", 392, 536, 156, 40);
-            ImportActionButton.TabIndex = 1;
-            ImportActionButton.AccessibleName = "刷新二维码";
-            ImportActionButton.Click += delegate { OnActionClicked(); };
-            Controls.Add(ImportActionButton);
-
-            DeviceList.TabIndex = 0;
-            AcceptButton = ImportActionButton;
-            CancelButton = CloseButton;
-            SetState(XiaomiImportUiState.Loading);
-        }
-
-        protected override void OnShown(EventArgs e)
-        {
-            base.OnShown(e);
-            BeginImport();
         }
 
         internal void BeginImport()
         {
-            if (IsDisposed || Disposing) return;
+            if (_disposed || Disposing) return;
             _generation++;
             int generation = _generation;
             CancelCurrentToken();
-            _accepted = false;
-            SelectedDevice = null;
             ClearQrImage();
             ClearDeviceList();
             _service.Reset();
@@ -209,9 +172,8 @@ namespace MiPurifierNext
 
             SetState(XiaomiImportUiState.Loading);
             ShowMessage("正在准备扫码登录", "正在连接小米账号服务并获取二维码…");
-            SetAction("刷新二维码", false);
-            SetStatus("", _palette.Muted);
-            if (CloseButton.CanFocus) ActiveControl = CloseButton;
+            SetAction("请稍候", false, false);
+            SetStatus("", _palette.Muted, false);
 
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -223,7 +185,7 @@ namespace MiPurifierNext
                 catch (Exception) { failure = new XiaomiCloudException(XiaomiCloudErrorKind.Network, "无法获取二维码，请检查网络后重试。"); }
                 PostToUi(delegate
                 {
-                    if (IsDisposed || generation != _generation) return;
+                    if (_disposed || generation != _generation) return;
                     if (failure != null) { ShowFailure(failure); return; }
                     ShowChallenge(generation, challenge, token);
                 });
@@ -237,10 +199,7 @@ namespace MiPurifierNext
                 ShowFailure(new XiaomiCloudException(XiaomiCloudErrorKind.Protocol, "二维码加载失败，请重试。"));
                 return;
             }
-            try
-            {
-                _qrImage = LoadQrBitmap(challenge.QrImageBytes);
-            }
+            try { _qrImage = LoadQrBitmap(challenge.QrImageBytes); }
             catch (Exception)
             {
                 ShowFailure(new XiaomiCloudException(XiaomiCloudErrorKind.Protocol, "二维码图片无法显示，请刷新重试。"));
@@ -248,9 +207,8 @@ namespace MiPurifierNext
             }
             QrPicture.Image = _qrImage;
             SetState(XiaomiImportUiState.WaitingForScan);
-            SetAction("刷新二维码", true);
-            SetStatus("正在等待扫码确认…", _palette.Muted);
-            if (ImportActionButton.CanFocus) ActiveControl = ImportActionButton;
+            SetAction("刷新二维码", true, false);
+            SetStatus("正在等待扫码确认…", _palette.Muted, false);
             StartPollWorker(generation, challenge, token);
         }
 
@@ -264,7 +222,7 @@ namespace MiPurifierNext
                 {
                     while (!token.IsCancellationRequested)
                     {
-                        Stopwatch watch = Stopwatch.StartNew();
+                        DateTime started = DateTime.UtcNow;
                         result = _service.PollOnce(challenge, token);
                         if (result == null)
                         {
@@ -272,7 +230,7 @@ namespace MiPurifierNext
                             break;
                         }
                         if (result.State != XiaomiQrPollState.Pending) break;
-                        if (watch.ElapsedMilliseconds < 250) Thread.Sleep(250);
+                        if ((DateTime.UtcNow - started).TotalMilliseconds < 250) Thread.Sleep(250);
                     }
                     if (token.IsCancellationRequested) return;
                 }
@@ -282,7 +240,7 @@ namespace MiPurifierNext
 
                 PostToUi(delegate
                 {
-                    if (IsDisposed || generation != _generation)
+                    if (_disposed || generation != _generation)
                     {
                         if (result != null && result.Session != null) result.Session.Dispose();
                         return;
@@ -303,12 +261,11 @@ namespace MiPurifierNext
         private void BeginFetchDevices(int generation, XiaomiCloudSession session, CancellationToken token)
         {
             ClearQrImage();
-            if (resultIsStale(generation)) { session.Dispose(); return; }
+            if (_disposed || generation != _generation) { session.Dispose(); return; }
             SetState(XiaomiImportUiState.FetchingDevices);
             ShowMessage("登录成功，正在读取设备…", "只读取你自己的家庭和净化器列表，账号会话不会保存。");
-            SetAction("刷新二维码", false);
-            SetStatus("", _palette.Muted);
-            if (CloseButton.CanFocus) ActiveControl = CloseButton;
+            SetAction("请稍候", false, false);
+            SetStatus("", _palette.Muted, false);
 
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -321,15 +278,10 @@ namespace MiPurifierNext
                 finally { session.Dispose(); }
                 PostToUi(delegate
                 {
-                    if (IsDisposed || generation != _generation) return;
+                    if (_disposed || generation != _generation) return;
                     FinishFetchDevices(devices, failure);
                 });
             });
-        }
-
-        private bool resultIsStale(int generation)
-        {
-            return IsDisposed || generation != _generation;
         }
 
         private void FinishFetchDevices(List<XiaomiImportDevice> devices, XiaomiCloudException failure)
@@ -345,17 +297,16 @@ namespace MiPurifierNext
             {
                 ClearDeviceList();
                 SetState(XiaomiImportUiState.Empty);
-                ShowMessage("未找到净化器设备", "账号下没有识别到空气净化器。\r\n请确认设备已加入米家 App，或关闭后手动连接。");
-                SetStatus("仅显示你自己家庭中的净化器类型号。", _palette.Muted);
-                SetAction("重新扫码", true);
-                if (ImportActionButton.CanFocus) ActiveControl = ImportActionButton;
+                ShowMessage("未找到净化器设备", "账号下没有识别到空气净化器。\r\n请确认设备已加入米家 App，或切换手动连接。");
+                SetStatus("仅显示你自己家庭中的净化器类型号。", _palette.Muted, false);
+                SetAction("重新扫码", true, true);
                 return;
             }
             PopulateDeviceList(devices);
             SetState(XiaomiImportUiState.Ready);
-            SetAction("使用此设备", false);
-            SetStatus("请选择一台净化器。", _palette.Muted);
-            if (DeviceList.CanFocus) ActiveControl = DeviceList;
+            SetAction("验证并连接", false, true);
+            SetStatus("请选择一台净化器。", _palette.Muted, false);
+            if (DeviceList.CanFocus) DeviceList.Focus();
         }
 
         private void PopulateDeviceList(List<XiaomiImportDevice> devices)
@@ -375,55 +326,62 @@ namespace MiPurifierNext
 
         private void OnDeviceSelectionChanged()
         {
-            if (UiState != XiaomiImportUiState.Ready)
-            {
-                if (UiState != XiaomiImportUiState.Ready && ImportActionButton != null) ImportActionButton.Enabled = false;
-                return;
-            }
-            XiaomiImportDevice device = DeviceList.SelectedItem as XiaomiImportDevice;
+            if (UiState != XiaomiImportUiState.Ready) return;
+            XiaomiImportDevice device = SelectedDevice;
             if (device == null)
             {
-                ImportActionButton.Enabled = false;
-                SetStatus("请选择一台净化器。", _palette.Muted);
+                SetAction("验证并连接", false, true);
+                SetStatus("请选择一台净化器。", _palette.Muted, false);
                 return;
             }
             if (!device.HasValidConnectionInfo)
             {
-                ImportActionButton.Enabled = false;
-                SetStatus("该设备没有返回可用的局域网地址或令牌，请确认设备在线，或关闭后手动连接。", _palette.Warning);
+                SetAction("验证并连接", false, true);
+                SetStatus("该设备没有返回可用的局域网地址或令牌，请确认设备在线，或切换手动连接。", _palette.Warning, false);
                 return;
             }
-            ImportActionButton.Enabled = true;
+            SetAction("验证并连接", true, true);
             if (device.IsOnline)
-                SetStatus("已选择：" + device.Name + "。点击“使用此设备”后返回向导继续测试连接。", _palette.Muted);
+                SetStatus("已选择：" + device.Name + "。点击“验证并连接”执行本地只读测试。", _palette.Muted, false);
             else
-                SetStatus("已选择离线设备：" + device.Name + "。仍可导入，但本地连接测试可能失败。", _palette.Warning);
+                SetStatus("已选择离线设备：" + device.Name + "。仍可验证，但本地连接测试可能失败。", _palette.Warning, false);
         }
 
-        private void AcceptSelectedDevice()
+        internal void PerformPrimaryAction()
         {
-            if (UiState != XiaomiImportUiState.Ready || ImportActionButton == null || !ImportActionButton.Enabled) return;
-            XiaomiImportDevice device = DeviceList.SelectedItem as XiaomiImportDevice;
-            if (device == null || !device.HasValidConnectionInfo) return;
+            if (_disposed) return;
+            if (UiState == XiaomiImportUiState.Ready)
+            {
+                if (!_actionEnabled) return;
+                XiaomiImportDevice device = SelectedDevice;
+                if (device == null || !device.HasValidConnectionInfo) return;
+                Action<XiaomiImportDevice> handler = VerifyRequested;
+                if (handler != null) handler(device);
+                return;
+            }
+            if (_actionEnabled) BeginImport();
+        }
+
+        internal void ShowVerificationFailure(string message)
+        {
+            if (_disposed || UiState != XiaomiImportUiState.Ready) return;
+            XiaomiImportDevice device = SelectedDevice;
+            SetAction("重试验证", device != null && device.HasValidConnectionInfo, true);
+            SetStatus(string.IsNullOrWhiteSpace(message) ? "本地连接测试失败，请重试或切换手动连接。" : message, _palette.Error, true);
+        }
+
+        internal void Cancel()
+        {
+            if (_disposed) return;
             _generation++;
             CancelCurrentToken();
             _service.Reset();
             ClearQrImage();
             ClearDeviceList();
-            _accepted = true;
-            SelectedDevice = device;
-            DialogResult = DialogResult.OK;
-            Close();
-        }
-
-        private void OnActionClicked()
-        {
-            if (UiState == XiaomiImportUiState.Ready)
-            {
-                AcceptSelectedDevice();
-                return;
-            }
-            if (ImportActionButton.Enabled) BeginImport();
+            SetState(XiaomiImportUiState.Loading);
+            ShowMessage("正在准备扫码登录", "正在连接小米账号服务并获取二维码…");
+            SetAction("请稍候", false, false);
+            SetStatus("", _palette.Muted, false);
         }
 
         private void ShowExpired()
@@ -433,9 +391,8 @@ namespace MiPurifierNext
             _service.Reset();
             SetState(XiaomiImportUiState.Expired);
             ShowMessage("二维码已过期", "请点击“刷新二维码”重新获取，然后继续用米家 App 扫码。");
-            SetStatus("旧二维码和临时会话已丢弃，不会保存。", _palette.Muted);
-            SetAction("刷新二维码", true);
-            if (ImportActionButton.CanFocus) ActiveControl = ImportActionButton;
+            SetStatus("旧二维码和临时会话已丢弃，不会保存。", _palette.Muted, false);
+            SetAction("刷新二维码", true, true);
         }
 
         private void ShowFailure(XiaomiCloudException failure)
@@ -451,7 +408,7 @@ namespace MiPurifierNext
                 case XiaomiCloudErrorKind.VerificationRequired:
                     title = "需要完成手机验证"; body = "请先在手机上完成小米账号验证，再点击“重试”重新获取二维码。"; break;
                 case XiaomiCloudErrorKind.LoginRejected:
-                    title = "登录未被接受"; body = "小米账号暂未接受本次登录，请稍后重试或关闭后手动连接。"; break;
+                    title = "登录未被接受"; body = "小米账号暂未接受本次登录，请稍后重试或切换手动连接。"; break;
                 case XiaomiCloudErrorKind.Timeout:
                     title = "连接超时"; body = "获取二维码或确认登录超时，请检查网络后重试。"; break;
                 case XiaomiCloudErrorKind.SessionExchange:
@@ -459,18 +416,17 @@ namespace MiPurifierNext
                 case XiaomiCloudErrorKind.PermissionDenied:
                     title = "无法访问小米账号服务"; body = "小米服务拒绝了本次请求，请检查账号权限后重试。"; break;
                 case XiaomiCloudErrorKind.CloudUnavailable:
-                    title = "读取设备列表失败"; body = "小米服务暂时不可用，请稍后重试；也可以关闭后手动填写地址和令牌。"; break;
+                    title = "读取设备列表失败"; body = "小米服务暂时不可用，请稍后重试；也可以切换手动连接填写地址和令牌。"; break;
                 case XiaomiCloudErrorKind.Network:
-                    title = "网络连接失败"; body = "无法连接小米服务，请检查网络后重试；也可以关闭后手动连接。"; break;
+                    title = "网络连接失败"; body = "无法连接小米服务，请检查网络后重试；也可以切换手动连接。"; break;
                 case XiaomiCloudErrorKind.Protocol:
-                    title = "扫码导入失败"; body = "小米服务返回了无法识别的结果，请重试或关闭后手动连接。"; break;
+                    title = "扫码导入失败"; body = "小米服务返回了无法识别的结果，请重试或切换手动连接。"; break;
                 default:
-                    title = "扫码导入失败"; body = "请重试，或关闭后手动填写地址和令牌。"; break;
+                    title = "扫码导入失败"; body = "请重试，或切换手动连接填写地址和令牌。"; break;
             }
             ShowMessage(title, body);
-            SetStatus("关闭后仍可手动填写地址和令牌。", _palette.Muted);
-            SetAction("重试", true);
-            if (ImportActionButton.CanFocus) ActiveControl = ImportActionButton;
+            SetStatus("可重试，或点击“使用设备令牌手动连接”。", _palette.Muted, true);
+            SetAction("重试", true, true);
         }
 
         private void SetState(XiaomiImportUiState state)
@@ -490,16 +446,14 @@ namespace MiPurifierNext
             ContentBodyLabel.Visible = showMessage;
             ContentTitleLabel.AccessibleRole = AccessibleRole.StaticText;
             ContentBodyLabel.AccessibleRole = state == XiaomiImportUiState.Error ? AccessibleRole.Alert : AccessibleRole.StaticText;
-            StatusLabel.AccessibleRole = state == XiaomiImportUiState.Error ? AccessibleRole.Alert : AccessibleRole.StaticText;
-            StatusLabel.TextAlign = state == XiaomiImportUiState.Ready ? ContentAlignment.MiddleLeft : ContentAlignment.MiddleCenter;
-            UseWaitCursor = state == XiaomiImportUiState.Loading || state == XiaomiImportUiState.FetchingDevices;
             if (!showQr) { QrPicture.Image = null; ClearQrImage(); }
+            RaiseStateChanged();
         }
 
         private void SyncListMetrics()
         {
             if (DeviceList == null) return;
-            float s = Math.Max(1f, (float)ClientSize.Width / 580f);
+            float s = Math.Max(1f, (float)Width / 516f);
             int height = Math.Max(56, (int)Math.Round(56f * s));
             if (DeviceList.ItemHeight != height) DeviceList.ItemHeight = height;
         }
@@ -510,23 +464,27 @@ namespace MiPurifierNext
             ContentBodyLabel.Text = body ?? "";
         }
 
-        private void SetAction(string text, bool enabled)
+        private void SetAction(string text, bool enabled, bool primary)
         {
-            ImportActionButton.Text = text ?? "";
-            ImportActionButton.Enabled = enabled;
-            ImportActionButton.AccessibleName = text ?? "";
-            UiPillButton pill = ImportActionButton as UiPillButton;
-            if (pill != null)
-            {
-                UiButtonKind desired = UiState == XiaomiImportUiState.WaitingForScan ? UiButtonKind.Secondary : UiButtonKind.Primary;
-                if (pill.Kind != desired) { pill.Kind = desired; pill.Invalidate(); }
-            }
+            _actionText = text ?? "";
+            _actionEnabled = enabled;
+            _actionPrimary = primary;
+            RaiseStateChanged();
         }
 
-        private void SetStatus(string text, Color color)
+        private void SetStatus(string text, Color color, bool alert)
         {
-            StatusLabel.Text = text ?? "";
-            StatusLabel.ForeColor = color;
+            _statusText = text ?? "";
+            _statusColor = color;
+            _statusAlert = alert;
+            Action<string, Color, bool> handler = StatusChanged;
+            if (handler != null) handler(_statusText, _statusColor, _statusAlert);
+        }
+
+        private void RaiseStateChanged()
+        {
+            Action handler = StateChanged;
+            if (handler != null) handler();
         }
 
         private static Bitmap LoadQrBitmap(byte[] bytes)
@@ -569,21 +527,11 @@ namespace MiPurifierNext
             try { cts.Dispose(); } catch { }
         }
 
-        private void CleanupOnClose()
-        {
-            _generation++;
-            CancelCurrentToken();
-            try { _service.Reset(); } catch { }
-            ClearQrImage();
-            ClearDeviceList();
-            if (!_accepted) SelectedDevice = null;
-        }
-
         private void PostToUi(Action action)
         {
             try
             {
-                if (!IsDisposed && IsHandleCreated) BeginInvoke(action);
+                if (!_disposed && IsHandleCreated) BeginInvoke(action);
             }
             catch { }
         }
@@ -602,7 +550,7 @@ namespace MiPurifierNext
             string sub = device.Model + (device.HomeName.Length > 0 ? " · " + device.HomeName : "");
             string tag = !device.HasValidConnectionInfo ? "信息不全" : (device.IsOnline ? "在线" : "离线");
             Color tagColor = !device.HasValidConnectionInfo ? _palette.Warning : (device.IsOnline ? _palette.StatusDot : _palette.Muted);
-            float s = Math.Max(1f, (float)ClientSize.Width / 580f);
+            float s = Math.Max(1f, (float)Width / 516f);
             int leftPad = (int)Math.Round(14f * s);
             int textWidth = Math.Max(40, r.Width - (int)Math.Round(128f * s));
             TextRenderer.DrawText(g, name, UiTheme.Font(11.2f * s, selected ? FontStyle.Bold : FontStyle.Regular),
@@ -633,34 +581,11 @@ namespace MiPurifierNext
             return label;
         }
 
-        private Button NewPrimaryButton(string text, int left, int top, int width, int height)
-        {
-            UiPillButton button = new UiPillButton();
-            button.Kind = UiButtonKind.Primary;
-            button.Text = text;
-            button.TextSize = 11f;
-            button.Left = left; button.Top = top; button.Width = width; button.Height = height;
-            button.BackColor = _palette.Background;
-            button.ForeColor = _palette.Text;
-            return button;
-        }
-
-        private Button NewSecondaryButton(string text, int left, int top, int width, int height)
-        {
-            UiPillButton button = new UiPillButton();
-            button.Kind = UiButtonKind.Secondary;
-            button.Text = text;
-            button.TextSize = 10.6f;
-            button.Left = left; button.Top = top; button.Width = width; button.Height = height;
-            button.BackColor = _palette.Background;
-            button.ForeColor = _palette.Text;
-            return button;
-        }
-
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
+                _disposed = true;
                 _generation++;
                 CancelCurrentToken();
                 try { _service.Reset(); } catch { }

@@ -47,9 +47,9 @@ if (-not $readmeText.Contains('## 更新')) { throw 'README 缺少「更新」�
 if ($readmeText.Contains('净控开源版.exe')) { throw 'README 仍指向旧 exe 名。' }
 if (-not $publicText.Contains('检查更新') -or -not $publicText.Contains('releases/latest')) { throw '公开文档缺少检查更新联网说明。' }
 if ($rawExample.IndexOf('"autoCheck"', [StringComparison]::Ordinal) -lt 0) { throw 'config.example.json 缺少 update.autoCheck。' }
-if (-not $readmeText.Contains('从米家账号导入（扫码）') -or -not $readmeText.Contains('账号会话') -or -not $readmeText.Contains('不提供云端控制')) { throw 'README 缺少扫码导入边界说明。' }
-if (-not $gettingToken.Contains('首选：在净控内扫码导入')) { throw '获取令牌指南缺少内置扫码导入首选路径。' }
-if (-not $guideText.Contains('方式一：从米家账号导入（扫码）') -or -not $guideText.Contains('方式二：手动填写地址和令牌')) { throw '连接指南缺少扫码与手动两种路径。' }
+if (-not $readmeText.Contains('扫码连接净化器') -or -not $readmeText.Contains('使用设备令牌手动连接') -or -not $readmeText.Contains('账号会话') -or -not $readmeText.Contains('不提供云端控制')) { throw 'README 缺少扫码优先连接边界说明。' }
+if (-not $gettingToken.Contains('首选：默认使用米家账号扫码连接')) { throw '获取令牌指南缺少默认扫码连接首选路径。' }
+if (-not $guideText.Contains('默认方式：米家账号扫码连接') -or -not $guideText.Contains('次要方式：使用设备令牌手动连接')) { throw '连接指南缺少扫码默认与手动次要两种路径。' }
 foreach ($needle in @('account.xiaomi.com', 'sts.api.mijia.tech', 'core.api.mijia.tech', '只在', '不保存', '不提供云端控制')) {
     if (-not $privacyText.Contains($needle)) { throw "隐私说明缺少扫码导入边界：$needle" }
 }
@@ -62,5 +62,9 @@ if (-not $noticesText.Contains('Mijia Desktop') -or -not $noticesText.Contains('
 if (-not (Test-Path -LiteralPath $adrPath -PathType Leaf)) { throw '缺少扫码导入 ADR。' }
 $adrText = [IO.File]::ReadAllText($adrPath)
 if (-not $adrText.Contains('一次性米家账号扫码导入') -or -not $adrText.Contains('不提供云端控制')) { throw 'ADR 缺少一次性扫码导入决策。' }
+$adr2Path = Join-Path $root 'docs\adr\0002-scan-first-connection.md'
+if (-not (Test-Path -LiteralPath $adr2Path -PathType Leaf)) { throw '缺少扫码优先连接 ADR。' }
+$adr2Text = [IO.File]::ReadAllText($adr2Path)
+if (-not $adr2Text.Contains('扫码优先、令牌手动') -or -not $adr2Text.Contains('默认扫码模式')) { throw 'ADR 0002 缺少扫码优先决策。' }
 Write-Host '[PASS] documentation links, example config, token guide steps and privacy scan'
 exit 0

@@ -42,7 +42,7 @@ $sensitiveSources = @(
     'src\XiaomiCloudDirectory.cs',
     'src\XiaomiImportModels.cs',
     'src\XiaomiImportService.cs',
-    'src\XiaomiImportForm.cs'
+    'src\XiaomiScanPanel.cs'
 )
 foreach ($relative in $sensitiveSources) {
     $path = Join-Path $root $relative

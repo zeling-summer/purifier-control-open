@@ -42,10 +42,10 @@ namespace MiPurifierNext.Tests
             Run("xiaomi cloud protocol vectors", TestXiaomiCloudProtocolVectors);
             Run("xiaomi qr login flow", TestXiaomiQrLoginFlow);
             Run("xiaomi cloud directory flow", TestXiaomiCloudDirectoryFlow);
-            Run("xiaomi import form waiting and selection", TestXiaomiImportFormFlow);
-            Run("xiaomi import form states and retry", TestXiaomiImportFormStates);
-            Run("wizard applies imported device", TestWizardAppliesImportedDevice);
-            Run("xiaomi import end-to-end local flow", TestXiaomiImportEndToEndLocalFlow);
+            Run("unified connection defaults to scan", TestUnifiedConnectionDefaultsToScan);
+            Run("unified scan verification and save flow", TestUnifiedScanVerificationAndSave);
+            Run("unified mode switch and manual fallback", TestUnifiedModeSwitchAndManualFallback);
+            Run("unified scan states and retry", TestUnifiedScanStatesAndRetry);
             Run("credential store protects connection", TestCredentialStoreProtectsConnection);
             Run("connection tester validates and connects", TestConnectionTesterValidationAndSuccess);
             Run("connection wizard inline validation", TestConnectionWizardInlineValidation);
@@ -2320,112 +2320,190 @@ namespace MiPurifierNext.Tests
             return "";
         }
 
-        private static void TestXiaomiImportFormFlow()
+        private static void TestUnifiedConnectionDefaultsToScan()
         {
-            const string token = "00112233445566778899aabbccddeeff";
-            FakeXiaomiImportService service = new FakeXiaomiImportService();
-            service.QrBytes = MakeQrPng();
-            service.Devices.Add(new XiaomiImportDevice("客厅净化器", "zhimi.airpurifier.ma4", "192.0.2.30", token, true, "我的家"));
-            service.Devices.Add(new XiaomiImportDevice("卧室净化器", "xiaomi.airp.mb3", "", "", false, "我的家"));
+            FakeXiaomiImportService scan = NewScanService("00112233445566778899aabbccddeeff", "192.0.2.30");
             using (ManualResetEvent gate = new ManualResetEvent(false))
             {
-                service.PollGate = gate;
-                using (XiaomiImportForm form = new XiaomiImportForm(UiCompactPalette.Light, service))
+                scan.PollGate = gate;
+                using (ConnectionWizardForm form = NewUnifiedWizard(new ConnectionTester(), scan))
                 {
-                    form.StartPosition = FormStartPosition.Manual;
-                    form.Location = new Point(-32000, -32000);
-                    form.Show();
-                    Check(WaitUntil(delegate { return form.UiState == XiaomiImportUiState.WaitingForScan; }, 3000), "import form reaches QR waiting state");
-                    Check(form.QrHalo.Visible && form.QrPicture.Visible && form.QrPicture.Image != null, "QR image is rendered in waiting state");
-                    Check(form.QrHintLabel.Visible && form.ContentTitleLabel.Visible == false && form.DeviceList.Visible == false, "QR hint is visible without device list");
-                    Check(form.ImportActionButton.Text == "刷新二维码" && form.ImportActionButton.Enabled && form.CloseButton.DialogResult == DialogResult.Cancel, "waiting state exposes refresh and cancel actions");
-                    Check(form.AcceptButton == form.ImportActionButton && form.CancelButton == form.CloseButton, "import dialog wires default and escape buttons");
+                    ShowOffscreen(form);
+                    Check(WaitUntil(delegate { return form.ScanPanel.UiState == XiaomiImportUiState.WaitingForScan; }, 3000), "unified connection opens directly into scan flow");
+                    Check(form.Mode == ConnectionWizardMode.Scan && form.ScanPanel.Visible && !form.AddressBox.Visible && !form.TokenBox.Visible && !form.DeviceList.Visible,
+                        "scan is default and manual token fields stay hidden");
+                    Check(form.HeaderTitleLabel.Text == "扫码连接净化器" && form.HeaderSubtitleLabel.Text.Contains("米家 App"),
+                        "scan page owns the main heading and instruction");
+                    Check(form.LaterButton.Text == "稍后设置" && form.LaterButton.Enabled,
+                        "later action remains available from scan page");
+                    Check(form.ModeSwitchButton.Text == "使用设备令牌手动连接" && form.ModeSwitchButton.Visible && form.ModeSwitchButton.Enabled,
+                        "manual token entry is exposed as secondary action");
+                    Check(form.ConnectButton.Text == "刷新二维码" && form.ConnectButton.Enabled &&
+                          ((UiPillButton)form.ConnectButton).Kind == UiButtonKind.Secondary,
+                        "waiting QR refresh is a secondary action");
+                    Check(form.RememberCheckBox.Visible && form.RememberCheckBox.Checked &&
+                          form.ScanPanel.QrPicture.Image != null && form.ScanPanel.QrHalo.Visible,
+                        "QR and remember option are visible in scan default");
+                    Check(form.ActiveControl == form.ScanPanel || form.ActiveControl == form.ConnectButton,
+                        "default focus enters scan area instead of later action");
                     gate.Set();
-                    Check(WaitUntil(delegate { return form.UiState == XiaomiImportUiState.Ready; }, 3000), "import form reaches device list state");
-                    Check(form.DeviceList.Visible && form.DeviceList.Items.Count == 2 && !form.QrHalo.Visible && form.ContentTitleLabel.Visible == false, "device list replaces QR content");
-                    Check(form.ListTitleLabel.Text.Contains("2 台") && !form.ImportActionButton.Enabled, "device list count is shown and use action waits for a choice");
-                    Check(service.LoadCalls == 1 && service.LastLoadedSession != null && !service.LastLoadedSession.IsValid, "session is disposed once devices are loaded");
-                    string itemText = form.DeviceList.Items[0].ToString();
-                    Check(itemText == "客厅净化器 · zhimi.airpurifier.ma4" && !itemText.Contains(token) && !itemText.Contains("192.0.2.30"), "device text is name and model without token or address");
-                    form.DeviceList.SelectedIndex = 1;
+                    Check(WaitUntil(delegate { return form.ScanPanel.UiState == XiaomiImportUiState.Ready; }, 3000), "scan device list becomes ready");
+                    Check(form.ConnectButton.Text == "验证并连接" && !form.ConnectButton.Enabled &&
+                          ((UiPillButton)form.ConnectButton).Kind == UiButtonKind.Primary,
+                        "primary verify action waits for a valid device selection");
+                    form.ScanPanel.DeviceList.SelectedIndex = 0;
                     Application.DoEvents();
-                    Check(!form.ImportActionButton.Enabled && form.StatusLabel.Text.Contains("没有返回可用"), "invalid address/token blocks device use");
-                    form.DeviceList.SelectedIndex = 0;
-                    Application.DoEvents();
-                    Check(form.ImportActionButton.Enabled && form.ImportActionButton.Text == "使用此设备" && form.StatusLabel.Text.Contains("客厅净化器"), "valid device enables use action");
-                    form.ImportActionButton.PerformClick();
-                    Application.DoEvents();
-                    Check(form.DialogResult == DialogResult.OK && form.SelectedDevice != null && form.SelectedDevice.Name == "客厅净化器", "using device returns selection");
-                    Check(form.DeviceList.Items.Count == 0, "device list cleared after selection");
+                    Check(form.ConnectButton.Text == "验证并连接" && form.ConnectButton.Enabled,
+                        "selecting a valid scanned device enables primary verify");
+                    form.Close();
                 }
-                service.PollGate = null;
+                scan.PollGate = null;
             }
         }
 
-        private static void TestXiaomiImportFormStates()
+        private static void TestUnifiedScanVerificationAndSave()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "PurifierControlOpenTests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                using (FakeDevice device = new FakeDevice("normal", 180))
+                {
+                    string token = FakeDevice.TokenHex;
+                    ConnectionTester tester = new ConnectionTester(delegate(string ip, string tok, int timeoutMs)
+                    {
+                        return new MiIoClient("127.0.0.1", tok, timeoutMs, device.Port);
+                    });
+
+                    string savedPath = Path.Combine(dir, "credentials.dat");
+                    CredentialStore store = new CredentialStore(savedPath);
+                    FakeXiaomiImportService scan1 = NewScanService(token, "127.0.0.1");
+                    using (ConnectionWizardForm wizard = NewUnifiedWizard(tester, scan1))
+                    {
+                        ShowOffscreen(wizard);
+                        Check(WaitUntil(delegate { return wizard.ScanPanel.UiState == XiaomiImportUiState.Ready; }, 3000), "scan list ready for local verify");
+                        wizard.ScanPanel.DeviceList.SelectedIndex = 0;
+                        Application.DoEvents();
+                        wizard.ConnectButton.PerformClick();
+                        Check(WaitUntil(delegate { return wizard.Connection != null; }, 3000), "scan primary action runs local UDP read-only test");
+                        Check(wizard.DialogResult == DialogResult.OK && wizard.Connection.Address == "127.0.0.1" &&
+                              wizard.Connection.Token == token && wizard.Connection.DeviceId == FakeDevice.DeviceId,
+                            "verified scan connection closes wizard with device connection");
+                        if (wizard.DialogResult == DialogResult.OK && wizard.RememberConnection) store.Save(wizard.Connection);
+                        DeviceConnection saved = store.Load();
+                        Check(saved != null && saved.Address == "127.0.0.1" && saved.Token == token && saved.DeviceId == FakeDevice.DeviceId,
+                            "remembered scan connection saves through existing DPAPI path");
+                    }
+
+                    string noSavePath = Path.Combine(dir, "no-save.dat");
+                    CredentialStore noSaveStore = new CredentialStore(noSavePath);
+                    FakeXiaomiImportService scan2 = NewScanService(token, "127.0.0.1");
+                    using (ConnectionWizardForm wizard = NewUnifiedWizard(tester, scan2))
+                    {
+                        ShowOffscreen(wizard);
+                        Check(WaitUntil(delegate { return wizard.ScanPanel.UiState == XiaomiImportUiState.Ready; }, 3000), "second scan list becomes ready");
+                        wizard.RememberCheckBox.Checked = false;
+                        wizard.ScanPanel.DeviceList.SelectedIndex = 0;
+                        Application.DoEvents();
+                        wizard.ConnectButton.PerformClick();
+                        Check(WaitUntil(delegate { return wizard.Connection != null; }, 3000), "scan verify succeeds with remember unchecked");
+                        if (wizard.DialogResult == DialogResult.OK && wizard.RememberConnection) noSaveStore.Save(wizard.Connection);
+                        Check(!File.Exists(noSavePath), "unchecked remember keeps scan connection session-only");
+                    }
+
+                    UdpClient closed = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+                    int unusedPort = ((IPEndPoint)closed.Client.LocalEndPoint).Port;
+                    closed.Close();
+                    ConnectionTester failingTester = new ConnectionTester(delegate(string ip, string tok, int timeoutMs)
+                    {
+                        return new MiIoClient("127.0.0.1", tok, timeoutMs, unusedPort);
+                    });
+                    string failPath = Path.Combine(dir, "fail.dat");
+                    CredentialStore failStore = new CredentialStore(failPath);
+                    FakeXiaomiImportService scan3 = NewScanService(token, "127.0.0.1");
+                    using (ConnectionWizardForm wizard = NewUnifiedWizard(failingTester, scan3))
+                    {
+                        ShowOffscreen(wizard);
+                        Check(WaitUntil(delegate { return wizard.ScanPanel.UiState == XiaomiImportUiState.Ready; }, 3000), "third scan list becomes ready");
+                        wizard.ScanPanel.DeviceList.SelectedIndex = 0;
+                        Application.DoEvents();
+                        wizard.ConnectButton.PerformClick();
+                        Check(WaitUntil(delegate
+                        {
+                            return wizard.ScanPanel.UiState == XiaomiImportUiState.Ready && wizard.ConnectButton.Enabled &&
+                                wizard.ConnectButton.Text == "重试验证";
+                        }, 3000), "failed scan local test keeps selection and offers retry");
+                        if (wizard.DialogResult == DialogResult.OK && wizard.RememberConnection && wizard.Connection != null) failStore.Save(wizard.Connection);
+                        Check(wizard.Connection == null && wizard.DialogResult != DialogResult.OK && !File.Exists(failPath),
+                            "failed scan local test neither closes nor saves credentials");
+                        Check(wizard.StatusLabel.Text.Length > 0 && wizard.ModeSwitchButton.Enabled,
+                            "failed scan local test reports error and keeps manual fallback available");
+                    }
+                }
+            }
+            finally { try { Directory.Delete(dir, true); } catch { } }
+        }
+
+        private static void TestUnifiedModeSwitchAndManualFallback()
         {
             const string token = "00112233445566778899aabbccddeeff";
-            FakeXiaomiImportService expired = new FakeXiaomiImportService();
-            expired.QrBytes = MakeQrPng();
-            expired.PollMode = "expired";
-            using (XiaomiImportForm form = new XiaomiImportForm(UiCompactPalette.Dark, expired))
+            FakeXiaomiImportService scan = NewScanService(token, "192.0.2.30");
+            List<DiscoveryCandidate> discovered = new List<DiscoveryCandidate>();
+            discovered.Add(new DiscoveryCandidate("192.0.2.99", 0x01020304L));
+            using (ConnectionWizardForm wizard = NewUnifiedWizard(new ConnectionTester(), scan, delegate(int timeoutMs) { return discovered; }))
             {
-                form.StartPosition = FormStartPosition.Manual;
-                form.Location = new Point(-32000, -32000);
-                form.Show();
-                Check(WaitUntil(delegate { return form.UiState == XiaomiImportUiState.Expired; }, 3000), "expired poll enters expired state");
-                Check(!form.QrHalo.Visible && form.ContentTitleLabel.Text == "二维码已过期" && form.ImportActionButton.Text == "刷新二维码" && form.ImportActionButton.Enabled, "expired state explains recovery");
-                expired.PollMode = "success";
-                expired.Devices.Add(new XiaomiImportDevice("书房净化器", "zhimi.airpurifier.mb3", "192.0.2.31", token, true, "家"));
-                int starts = expired.StartCalls;
-                form.ImportActionButton.PerformClick();
-                Check(WaitUntil(delegate { return form.UiState == XiaomiImportUiState.Ready; }, 3000), "refresh after expiry restarts login");
-                Check(expired.StartCalls == starts + 1, "refresh starts a new login attempt");
-                form.Close();
+                ShowOffscreen(wizard);
+                Check(WaitUntil(delegate { return wizard.ScanPanel.UiState == XiaomiImportUiState.Ready; }, 3000), "scan device ready before switching to manual");
+                wizard.ScanPanel.DeviceList.SelectedIndex = 0;
+                Application.DoEvents();
+                int resetsBefore = scan.ResetCalls;
+                wizard.ModeSwitchButton.PerformClick();
+                Application.DoEvents();
+                Check(wizard.Mode == ConnectionWizardMode.Manual && !wizard.ScanPanel.Visible && wizard.AddressBox.Visible &&
+                      wizard.TokenBox.Visible && wizard.DeviceList.Visible && wizard.RescanButton.Visible,
+                    "secondary action reveals complete manual token mode");
+                Check(wizard.HeaderTitleLabel.Text == "手动连接净化器" && wizard.HeaderSubtitleLabel.Text.Contains("32 位设备令牌"),
+                    "manual mode changes heading and instruction");
+                Check(wizard.AddressBox.Text == "192.0.2.30" && wizard.TokenBox.Text == token &&
+                      wizard.TokenBox.UseSystemPasswordChar && wizard.ScanPanel.SelectedDevice == null,
+                    "selected scan device prefills manual fields, masks token and clears scan selection");
+                Check(scan.ResetCalls > resetsBefore && wizard.ModeSwitchButton.Text == "返回扫码登录",
+                    "switching to manual clears scan session and labels return action");
+                Check(WaitUntilManualIdle(wizard), "manual discovery finishes so return action becomes available");
+                Check(wizard.AddressBox.Text == "192.0.2.30" && wizard.TokenBox.Text == token &&
+                      wizard.DeviceList.Items.Count == 1,
+                    "automatic discovery does not overwrite scan-prefilled address or unpaired token");
+                wizard.DeviceList.SelectedIndex = 0;
+                Application.DoEvents();
+                Check(wizard.AddressBox.Text == "192.0.2.99", "user can still choose a discovered candidate to replace the address");
+                int startsBefore = scan.StartCalls;
+                wizard.ModeSwitchButton.PerformClick();
+                Application.DoEvents();
+                Check(wizard.Mode == ConnectionWizardMode.Scan && wizard.ScanPanel.Visible && !wizard.AddressBox.Visible,
+                    "return action switches back to scan page");
+                Check(wizard.HeaderTitleLabel.Text == "扫码连接净化器" && wizard.ModeSwitchButton.Text == "使用设备令牌手动连接",
+                    "return action restores scan-first heading and secondary manual label");
+                Check(WaitUntil(delegate { return scan.StartCalls == startsBefore + 1 && (wizard.ScanPanel.UiState == XiaomiImportUiState.Ready || wizard.ScanPanel.UiState == XiaomiImportUiState.WaitingForScan); }, 3000),
+                    "returning to scan starts a fresh QR flow");
+                wizard.Close();
             }
 
-            FakeXiaomiImportService verification = new FakeXiaomiImportService();
-            verification.QrBytes = MakeQrPng();
-            verification.StartFailure = new XiaomiCloudException(XiaomiCloudErrorKind.VerificationRequired, "需要验证");
-            using (XiaomiImportForm form = new XiaomiImportForm(UiCompactPalette.Light, verification))
+            FakeXiaomiImportService invalidScan = new FakeXiaomiImportService();
+            invalidScan.QrBytes = MakeQrPng();
+            invalidScan.PollMode = "success";
+            invalidScan.Devices.Add(new XiaomiImportDevice("信息不全净化器", "zhimi.airpurifier.ma4", "", "", false, "我的家"));
+            using (ConnectionWizardForm wizard = NewUnifiedWizard(new ConnectionTester(), invalidScan))
             {
-                form.StartPosition = FormStartPosition.Manual;
-                form.Location = new Point(-32000, -32000);
-                form.Show();
-                Check(WaitUntil(delegate { return form.UiState == XiaomiImportUiState.Error; }, 3000), "verification error enters error state");
-                Check(form.ContentTitleLabel.Text.Contains("手机") && form.ImportActionButton.Text == "重试" && form.ImportActionButton.Enabled, "verification error names recovery action");
-                Check(form.ContentBodyLabel.AccessibleRole == AccessibleRole.Alert && form.StatusLabel.AccessibleRole == AccessibleRole.Alert, "error state is announced as alert");
-                verification.StartFailure = null;
-                verification.PollMode = "success";
-                verification.Devices.Add(new XiaomiImportDevice("书房净化器", "zhimi.airpurifier.mb3", "192.0.2.31", token, true, "家"));
-                form.ImportActionButton.PerformClick();
-                Check(WaitUntil(delegate { return form.UiState == XiaomiImportUiState.Ready; }, 3000), "retry reconnects after error");
-                form.Close();
-            }
-
-            FakeXiaomiImportService empty = new FakeXiaomiImportService();
-            empty.QrBytes = MakeQrPng();
-            empty.PollMode = "success";
-            using (XiaomiImportForm form = new XiaomiImportForm(UiCompactPalette.Light, empty))
-            {
-                form.StartPosition = FormStartPosition.Manual;
-                form.Location = new Point(-32000, -32000);
-                form.Show();
-                Check(WaitUntil(delegate { return form.UiState == XiaomiImportUiState.Empty; }, 3000), "empty device list enters empty state");
-                Check(form.ContentTitleLabel.Text == "未找到净化器设备" && form.ImportActionButton.Text == "重新扫码" && form.ImportActionButton.Enabled, "empty state teaches fallback action");
-                form.Close();
-            }
-
-            FakeXiaomiImportService oversized = new FakeXiaomiImportService();
-            oversized.QrBytes = MakeBlankPng(1100, 1100);
-            using (XiaomiImportForm form = new XiaomiImportForm(UiCompactPalette.Light, oversized))
-            {
-                form.StartPosition = FormStartPosition.Manual;
-                form.Location = new Point(-32000, -32000);
-                form.Show();
-                Check(WaitUntil(delegate { return form.UiState == XiaomiImportUiState.Error; }, 3000), "oversized QR image is rejected before decode");
-                Check(!form.QrHalo.Visible && form.QrPicture.Image == null && form.ImportActionButton.Text == "重试", "oversized QR is not displayed");
-                form.Close();
+                ShowOffscreen(wizard);
+                Check(WaitUntil(delegate { return wizard.ScanPanel.UiState == XiaomiImportUiState.Ready; }, 3000), "invalid device scan list ready");
+                wizard.ScanPanel.DeviceList.SelectedIndex = 0;
+                Application.DoEvents();
+                Check(!wizard.ConnectButton.Enabled, "incomplete scan device disables verify");
+                wizard.ModeSwitchButton.PerformClick();
+                Application.DoEvents();
+                Check(wizard.Mode == ConnectionWizardMode.Manual && wizard.AddressBox.Text.Length == 0 && wizard.TokenBox.Text.Length == 0,
+                    "incomplete scan device is not prefilled into manual form");
+                wizard.Close();
             }
 
             FakeXiaomiImportService pending = new FakeXiaomiImportService();
@@ -2433,58 +2511,131 @@ namespace MiPurifierNext.Tests
             using (ManualResetEvent gate = new ManualResetEvent(false))
             {
                 pending.PollGate = gate;
-                using (XiaomiImportForm form = new XiaomiImportForm(UiCompactPalette.Light, pending))
+                using (ConnectionWizardForm wizard = NewUnifiedWizard(new ConnectionTester(), pending))
                 {
-                    form.StartPosition = FormStartPosition.Manual;
-                    form.Location = new Point(-32000, -32000);
-                    form.Show();
-                    Check(WaitUntil(delegate { return form.UiState == XiaomiImportUiState.WaitingForScan; }, 3000), "pending import shows QR");
-                    form.Close();
+                    ShowOffscreen(wizard);
+                    Check(WaitUntil(delegate { return wizard.ScanPanel.UiState == XiaomiImportUiState.WaitingForScan; }, 3000), "pending scan opened for close cleanup");
+                    wizard.Close();
                     Application.DoEvents();
-                    Check(form.SelectedDevice == null && pending.ResetCalls > 0, "closing pending import clears session and selection");
+                    Check(wizard.ScanPanel.SelectedDevice == null && pending.ResetCalls > 0 && wizard.Connection == null,
+                        "closing scan window clears QR/session and does not connect");
                 }
             }
         }
 
-        private static void TestWizardAppliesImportedDevice()
+        private static void TestUnifiedScanStatesAndRetry()
         {
-            using (ConnectionWizardForm form = new ConnectionWizardForm(new ConnectionTester(), null, UiCompactPalette.Light,
-                delegate(int timeoutMs) { return new List<DiscoveryCandidate>(); }))
+            const string token = "00112233445566778899aabbccddeeff";
+            FakeXiaomiImportService expired = new FakeXiaomiImportService();
+            expired.QrBytes = MakeQrPng();
+            expired.PollMode = "expired";
+            using (ConnectionWizardForm wizard = NewUnifiedWizard(new ConnectionTester(), expired))
             {
-                Check(form.ImportButton != null && form.ImportButton.Text == "从米家账号导入（扫码）" &&
-                      form.ImportButton.AccessibleName.Contains("米家账号") && form.ImportButton.TabIndex == 2 &&
-                      form.RescanButton.TabIndex == 1 && form.AddressBox.TabIndex == 3 && form.ConnectButton.TabIndex == 7,
-                      "wizard exposes scan import before manual fields in tab order");
-                using (XiaomiImportForm import = form.CreateImportForm())
+                ShowOffscreen(wizard);
+                Check(WaitUntil(delegate { return wizard.ScanPanel.UiState == XiaomiImportUiState.Expired; }, 3000), "expired poll enters expired scan state");
+                Check(wizard.ScanPanel.ContentTitleLabel.Text == "二维码已过期" && wizard.ConnectButton.Text == "刷新二维码" &&
+                      wizard.ConnectButton.Enabled && wizard.ModeSwitchButton.Enabled,
+                    "expired scan state explains retry and keeps manual fallback");
+                expired.PollMode = "success";
+                expired.Devices.Add(new XiaomiImportDevice("书房净化器", "zhimi.airpurifier.mb3", "192.0.2.31", token, true, "家"));
+                int starts = expired.StartCalls;
+                wizard.ConnectButton.PerformClick();
+                Check(WaitUntil(delegate { return wizard.ScanPanel.UiState == XiaomiImportUiState.Ready; }, 3000), "refresh after expired QR loads devices");
+                Check(expired.StartCalls == starts + 1, "refresh starts a new QR login");
+                wizard.Close();
+            }
+
+            FakeXiaomiImportService verification = new FakeXiaomiImportService();
+            verification.QrBytes = MakeQrPng();
+            verification.StartFailure = new XiaomiCloudException(XiaomiCloudErrorKind.VerificationRequired, "需要验证");
+            using (ConnectionWizardForm wizard = NewUnifiedWizard(new ConnectionTester(), verification))
+            {
+                ShowOffscreen(wizard);
+                Check(WaitUntil(delegate { return wizard.ScanPanel.UiState == XiaomiImportUiState.Error; }, 3000), "verification failure enters scan error state");
+                Check(wizard.ScanPanel.ContentTitleLabel.Text.Contains("手机") && wizard.ConnectButton.Text == "重试" &&
+                      wizard.ConnectButton.Enabled && wizard.ScanPanel.ContentBodyLabel.AccessibleRole == AccessibleRole.Alert &&
+                      wizard.StatusLabel.AccessibleRole == AccessibleRole.Alert,
+                    "verification error is announced and retryable");
+                verification.StartFailure = null;
+                verification.PollMode = "success";
+                verification.Devices.Add(new XiaomiImportDevice("书房净化器", "zhimi.airpurifier.mb3", "192.0.2.31", token, true, "家"));
+                wizard.ConnectButton.PerformClick();
+                Check(WaitUntil(delegate { return wizard.ScanPanel.UiState == XiaomiImportUiState.Ready; }, 3000), "retry after verification error reaches device list");
+                wizard.Close();
+            }
+
+            FakeXiaomiImportService empty = new FakeXiaomiImportService();
+            empty.QrBytes = MakeQrPng();
+            empty.PollMode = "success";
+            using (ConnectionWizardForm wizard = NewUnifiedWizard(new ConnectionTester(), empty))
+            {
+                ShowOffscreen(wizard);
+                Check(WaitUntil(delegate { return wizard.ScanPanel.UiState == XiaomiImportUiState.Empty; }, 3000), "empty account enters scan empty state");
+                Check(wizard.ScanPanel.ContentTitleLabel.Text == "未找到净化器设备" &&
+                      wizard.ConnectButton.Text == "重新扫码" && wizard.ConnectButton.Enabled &&
+                      wizard.ModeSwitchButton.Enabled,
+                    "empty scan state teaches rescan and manual fallback");
+                wizard.Close();
+            }
+
+            FakeXiaomiImportService noticeScan = NewScanService("00112233445566778899aabbccddeeff", "192.0.2.30");
+            using (ManualResetEvent noticeGate = new ManualResetEvent(false))
+            {
+                noticeScan.PollGate = noticeGate;
+                using (ConnectionWizardForm wizard = new ConnectionWizardForm(new ConnectionTester(), "已保存的连接信息无法读取，请重新录入设备令牌。",
+                    UiCompactPalette.Light, delegate(int timeoutMs) { return new List<DiscoveryCandidate>(); }, noticeScan))
                 {
-                    Check(import != null && import.ImportActionButton != null && import.CloseButton != null,
-                        "wizard can create the scan import dialog");
+                    ShowOffscreen(wizard);
+                    Check(WaitUntil(delegate { return wizard.ScanPanel.UiState == XiaomiImportUiState.WaitingForScan; }, 3000), "notice scan reaches waiting state");
+                    Check(wizard.HeaderSubtitleLabel.Text.Contains("无法读取"), "credential failure notice remains visible after scan window opens");
+                    wizard.Close();
                 }
-                XiaomiImportDevice valid = new XiaomiImportDevice("客厅净化器", "zhimi.airpurifier.ma4",
-                    "192.0.2.30", "00112233445566778899aabbccddeeff", true, "我的家");
-                Check(form.ApplyImportedDevice(valid), "valid imported device is applied");
-                Check(form.AddressBox.Text == valid.Address && form.TokenBox.Text == valid.Token &&
-                      form.StatusLabel.Text.Contains("已从米家账号导入"), "import fills address and token and asks for local test");
-                Check(form.Connection == null, "import does not auto-connect or skip local test");
-                XiaomiImportDevice invalid = new XiaomiImportDevice("坏设备", "zhimi.airpurifier.ma4",
-                    "not-an-ip", "bad-token", true, "我的家");
-                Check(!form.ApplyImportedDevice(invalid) && form.AddressBox.Text == valid.Address && form.TokenBox.Text == valid.Token,
-                    "invalid import is rejected without clobbering fields");
+            }
+
+            FakeXiaomiImportService oversized = new FakeXiaomiImportService();
+            oversized.QrBytes = MakeBlankPng(1100, 1100);
+            using (ConnectionWizardForm wizard = NewUnifiedWizard(new ConnectionTester(), oversized))
+            {
+                ShowOffscreen(wizard);
+                Check(WaitUntil(delegate { return wizard.ScanPanel.UiState == XiaomiImportUiState.Error; }, 3000), "oversized QR image is rejected before decode");
+                Check(!wizard.ScanPanel.QrHalo.Visible && wizard.ScanPanel.QrPicture.Image == null && wizard.ConnectButton.Text == "重试",
+                    "oversized QR is not displayed in unified scan page");
+                wizard.Close();
             }
         }
 
-        private static byte[] MakeBlankPng(int width, int height)
+        private static bool WaitUntilManualIdle(ConnectionWizardForm wizard)
         {
-            using (Bitmap bitmap = new Bitmap(width, height))
-            using (Graphics graphics = Graphics.FromImage(bitmap))
-            {
-                graphics.Clear(Color.White);
-                using (MemoryStream stream = new MemoryStream())
-                {
-                    bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
-                    return stream.ToArray();
-                }
-            }
+            return WaitUntil(delegate { return wizard.ModeSwitchButton.Enabled && !wizard.RescanButton.Text.Contains("正在扫描"); }, 3000);
+        }
+
+        private static FakeXiaomiImportService NewScanService(string token, string address)
+        {
+            FakeXiaomiImportService service = new FakeXiaomiImportService();
+            service.QrBytes = MakeQrPng();
+            service.PollMode = "success";
+            service.Devices.Add(new XiaomiImportDevice("客厅净化器", "zhimi.airpurifier.ma4", address, token, true, "我的家"));
+            return service;
+        }
+
+        private static ConnectionWizardForm NewUnifiedWizard(ConnectionTester tester, IXiaomiImportService scanService)
+        {
+            return NewUnifiedWizard(tester, scanService, delegate(int timeoutMs) { return new List<DiscoveryCandidate>(); });
+        }
+
+        private static ConnectionWizardForm NewUnifiedWizard(ConnectionTester tester, IXiaomiImportService scanService,
+            Func<int, List<DiscoveryCandidate>> discover)
+        {
+            return new ConnectionWizardForm(tester, null, UiCompactPalette.Light, discover, scanService);
+        }
+
+        private static void ShowOffscreen(Form form)
+        {
+            form.StartPosition = FormStartPosition.Manual;
+            form.Location = new Point(-32000, -32000);
+            form.ShowInTaskbar = false;
+            form.Show();
+            Application.DoEvents();
         }
 
         private static bool WaitUntil(Func<bool> condition, int timeoutMs)
@@ -2522,135 +2673,17 @@ namespace MiPurifierNext.Tests
             }
         }
 
-        private static void TestXiaomiImportEndToEndLocalFlow()
+        private static byte[] MakeBlankPng(int width, int height)
         {
-            string dir = Path.Combine(Path.GetTempPath(), "PurifierControlOpenTests-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(dir);
-            try
+            using (Bitmap bitmap = new Bitmap(width, height))
+            using (Graphics graphics = Graphics.FromImage(bitmap))
             {
-                using (FakeDevice device = new FakeDevice("normal", 180))
+                graphics.Clear(Color.White);
+                using (MemoryStream stream = new MemoryStream())
                 {
-                    string token = FakeDevice.TokenHex;
-                    ConnectionTester tester = new ConnectionTester(delegate(string ip, string tok, int timeoutMs)
-                    {
-                        return new MiIoClient("127.0.0.1", tok, timeoutMs, device.Port);
-                    });
-                    string savedPath = Path.Combine(dir, "credentials.dat");
-                    CredentialStore store = new CredentialStore(savedPath);
-                    FakeXiaomiImportService importService = NewImportService(token);
-                    using (ConnectionWizardForm wizard = NewWizard(tester))
-                    {
-                        ShowOffscreen(wizard);
-                        XiaomiImportDevice chosen = SelectImportedDevice(importService, UiCompactPalette.Light);
-                        Check(chosen != null && wizard.ApplyImportedDevice(chosen), "scan selection fills wizard");
-                        wizard.RememberCheckBox.Checked = true;
-                        wizard.BeginConnectionTest();
-                        Check(WaitUntil(delegate { return wizard.Connection != null; }, 3000), "wizard local read-only test succeeds after import");
-                        if (wizard.DialogResult == DialogResult.OK && wizard.RememberConnection)
-                            store.Save(wizard.Connection);
-                        DeviceConnection saved = store.Load();
-                        Check(saved != null && saved.Address == "127.0.0.1" && saved.Token == token && saved.DeviceId == FakeDevice.DeviceId,
-                            "remembered import saves through existing DPAPI path");
-                    }
-
-                    string noSavePath = Path.Combine(dir, "no-save.dat");
-                    CredentialStore noSaveStore = new CredentialStore(noSavePath);
-                    FakeXiaomiImportService importService2 = NewImportService(token);
-                    using (ConnectionWizardForm wizard = NewWizard(tester))
-                    {
-                        ShowOffscreen(wizard);
-                        Check(wizard.ApplyImportedDevice(SelectImportedDevice(importService2, UiCompactPalette.Light)), "second import fills wizard");
-                        wizard.RememberCheckBox.Checked = false;
-                        wizard.BeginConnectionTest();
-                        Check(WaitUntil(delegate { return wizard.Connection != null; }, 3000), "local test succeeds with remember unchecked");
-                        if (wizard.DialogResult == DialogResult.OK && wizard.RememberConnection)
-                            noSaveStore.Save(wizard.Connection);
-                        Check(!File.Exists(noSavePath), "unchecked remember does not save imported connection");
-                    }
-
-                    UdpClient closed = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
-                    int unusedPort = ((IPEndPoint)closed.Client.LocalEndPoint).Port;
-                    closed.Close();
-                    ConnectionTester failingTester = new ConnectionTester(delegate(string ip, string tok, int timeoutMs)
-                    {
-                        return new MiIoClient("127.0.0.1", tok, timeoutMs, unusedPort);
-                    });
-                    string failPath = Path.Combine(dir, "fail.dat");
-                    CredentialStore failStore = new CredentialStore(failPath);
-                    FakeXiaomiImportService importService3 = NewImportService(token);
-                    using (ConnectionWizardForm wizard = NewWizard(failingTester))
-                    {
-                        ShowOffscreen(wizard);
-                        Check(wizard.ApplyImportedDevice(SelectImportedDevice(importService3, UiCompactPalette.Light)), "third import fills wizard");
-                        wizard.RememberCheckBox.Checked = true;
-                        wizard.BeginConnectionTest();
-                        Check(WaitUntil(delegate { return wizard.ConnectButton.Enabled && wizard.Connection == null; }, 3000), "local test failure ends busy state");
-                        if (wizard.DialogResult == DialogResult.OK && wizard.RememberConnection && wizard.Connection != null)
-                            failStore.Save(wizard.Connection);
-                        Check(wizard.Connection == null && !File.Exists(failPath), "failed local test does not save credentials");
-                    }
-
-                    using (ConnectionWizardForm wizard = NewWizard(tester))
-                    {
-                        wizard.AddressBox.Text = "192.0.2.50";
-                        wizard.TokenBox.Text = "00112233445566778899aabbccddeeff";
-                        using (ManualResetEvent gate = new ManualResetEvent(false))
-                        {
-                            FakeXiaomiImportService pending = new FakeXiaomiImportService();
-                            pending.QrBytes = MakeQrPng();
-                            pending.PollGate = gate;
-                            using (XiaomiImportForm import = new XiaomiImportForm(UiCompactPalette.Light, pending))
-                            {
-                                ShowOffscreen(import);
-                                Check(WaitUntil(delegate { return import.UiState == XiaomiImportUiState.WaitingForScan; }, 3000), "pending import opens for cancel test");
-                                import.Close();
-                                Application.DoEvents();
-                                Check(import.SelectedDevice == null && wizard.AddressBox.Text == "192.0.2.50" &&
-                                      wizard.TokenBox.Text == "00112233445566778899aabbccddeeff",
-                                      "cancelling import leaves existing wizard fields unchanged");
-                            }
-                        }
-                    }
+                    bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+                    return stream.ToArray();
                 }
-            }
-            finally { try { Directory.Delete(dir, true); } catch { } }
-        }
-
-        private static FakeXiaomiImportService NewImportService(string token)
-        {
-            FakeXiaomiImportService service = new FakeXiaomiImportService();
-            service.QrBytes = MakeQrPng();
-            service.PollMode = "success";
-            service.Devices.Add(new XiaomiImportDevice("客厅净化器", "zhimi.airpurifier.ma4", "127.0.0.1", token, true, "我的家"));
-            return service;
-        }
-
-        private static ConnectionWizardForm NewWizard(ConnectionTester tester)
-        {
-            return new ConnectionWizardForm(tester, null, UiCompactPalette.Light,
-                delegate(int timeoutMs) { return new List<DiscoveryCandidate>(); });
-        }
-
-        private static void ShowOffscreen(Form form)
-        {
-            form.StartPosition = FormStartPosition.Manual;
-            form.Location = new Point(-32000, -32000);
-            form.ShowInTaskbar = false;
-            form.Show();
-            Application.DoEvents();
-        }
-
-        private static XiaomiImportDevice SelectImportedDevice(FakeXiaomiImportService service, UiCompactPalette palette)
-        {
-            using (XiaomiImportForm import = new XiaomiImportForm(palette, service))
-            {
-                ShowOffscreen(import);
-                Check(WaitUntil(delegate { return import.UiState == XiaomiImportUiState.Ready; }, 3000), "import dialog becomes ready for end-to-end flow");
-                import.DeviceList.SelectedIndex = 0;
-                Application.DoEvents();
-                import.ImportActionButton.PerformClick();
-                Application.DoEvents();
-                return import.SelectedDevice;
             }
         }
 
@@ -2736,12 +2769,14 @@ namespace MiPurifierNext.Tests
         {
             using (ConnectionWizardForm form = new ConnectionWizardForm(new ConnectionTester(), "已保存的连接信息无法读取，请重新录入设备令牌。"))
             {
-                Check(form.DeviceList.TabIndex == 0 && form.RescanButton.TabIndex == 1 &&
-                      form.ImportButton.TabIndex == 2 && form.AddressBox.TabIndex == 3 &&
-                      form.TokenHelpButton.TabIndex == 4 && form.TokenBox.TabIndex == 5 &&
-                      form.RememberCheckBox.TabIndex == 6 && form.ConnectButton.TabIndex == 7 &&
-                      form.LaterButton.TabIndex == 8,
-                      "wizard tab order follows discovery, import, field, help, remember and action order");
+                Check(form.ScanPanel.TabIndex == 0 && form.DeviceList.TabIndex == 1 && form.RescanButton.TabIndex == 2 &&
+                      form.AddressBox.TabIndex == 3 && form.TokenHelpButton.TabIndex == 4 && form.TokenBox.TabIndex == 5 &&
+                      form.RememberCheckBox.TabIndex == 6 && form.ModeSwitchButton.TabIndex == 7 &&
+                      form.LaterButton.TabIndex == 8 && form.ConnectButton.TabIndex == 9,
+                      "wizard tab order starts with scan page and keeps secondary manual controls after it");
+                Check(form.ModeSwitchButton.Text == "使用设备令牌手动连接" &&
+                      form.ModeSwitchButton.AccessibleName.Contains("手动连接"),
+                      "wizard exposes manual token entry as secondary action");
                 Check(form.TokenHelpButton.AccessibleName.Contains("获取设备地址") &&
                       form.TokenHelpButton.Text.Contains("如何获取"),
                       "wizard exposes a token and address help entry");
@@ -2792,7 +2827,7 @@ namespace MiPurifierNext.Tests
                 Check(onKeyDown != null, "key handler seam exists");
                 onKeyDown.Invoke(form.TokenBox, new object[] { ctrlC });
                 Check(ctrlC.Handled && ctrlC.SuppressKeyPress, "Ctrl+C is blocked for token field");
-                Check(form.StatusLabel.Text.Contains("无法读取"), "saved credential notice is shown on open");
+                Check(form.HeaderSubtitleLabel.Text.Contains("无法读取"), "saved credential notice is shown in the connection header");
 
                 form.AddressBox.Text = "not-an-ip";
                 form.TokenBox.Text = "abc";
@@ -3529,6 +3564,8 @@ namespace MiPurifierNext.Tests
             {
                 form.Show();
                 Application.DoEvents();
+                form.SwitchToManualMode();
+                Check(WaitUntilManualIdle(form), "manual mode becomes idle before failure focus checks");
                 form.TokenBox.Text = "00112233445566778899aabbccddeeff";
                 MethodInfo finish = typeof(ConnectionWizardForm).GetMethod("FinishTest", BindingFlags.Instance | BindingFlags.NonPublic);
                 Check(finish != null, "wizard finish seam exists");

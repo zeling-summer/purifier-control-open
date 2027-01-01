@@ -19,7 +19,7 @@ try {
     $archive = [IO.Compression.ZipFile]::OpenRead($zipPath)
     try {
         $entries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
-        foreach ($required in @('净控.exe', 'icons/purifier-control-open.ico', 'install.ps1', 'install.cmd', 'uninstall.ps1', 'uninstall.cmd', 'README.md', 'LICENSE', 'config.example.json', 'docs/quick-start.md', 'docs/supported-devices.md', 'docs/troubleshooting.md', 'docs/getting-token.md', 'docs/connection-guide.md', 'docs/privacy.md', 'docs/THIRD_PARTY_NOTICES.md', 'docs/images/main-window.png', 'docs/images/xiaomi-import-qr.png', 'docs/images/xiaomi-import-devices.png', 'docs/images/connection-wizard.png', 'docs/images/connection-wizard-error.png', 'docs/images/connection-guide.png', 'docs/images/settings-connection.png', 'docs/images/settings-advanced.png')) {
+        foreach ($required in @('净控.exe', 'icons/purifier-control-open.ico', 'install.ps1', 'install.cmd', 'uninstall.ps1', 'uninstall.cmd', 'README.md', 'LICENSE', 'config.example.json', 'docs/quick-start.md', 'docs/supported-devices.md', 'docs/troubleshooting.md', 'docs/getting-token.md', 'docs/connection-guide.md', 'docs/privacy.md', 'docs/THIRD_PARTY_NOTICES.md', 'docs/images/main-window.png', 'docs/images/xiaomi-import-qr.png', 'docs/images/xiaomi-import-devices.png', 'docs/images/manual-connection.png', 'docs/images/connection-wizard.png', 'docs/images/connection-wizard-error.png', 'docs/images/connection-guide.png', 'docs/images/settings-connection.png', 'docs/images/settings-advanced.png')) {
             if ($entries -notcontains $required) { throw "release ZIP missing $required" }
         }
         foreach ($entry in $entries) {

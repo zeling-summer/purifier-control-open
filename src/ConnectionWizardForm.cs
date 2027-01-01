@@ -7,17 +7,32 @@ using MiPurifierNext.Ui;
 
 namespace MiPurifierNext
 {
+    internal enum ConnectionWizardMode
+    {
+        Scan = 0,
+        Manual = 1
+    }
+
     public sealed class ConnectionWizardForm : Form
     {
         private readonly ConnectionTester _tester;
         private readonly UiCompactPalette _palette;
         private readonly Func<int, List<DiscoveryCandidate>> _discover;
+        private readonly List<Control> _manualControls = new List<Control>();
         private bool _busy;
         private bool _discovering;
+        private bool _scanVerifying;
+        private bool _suppressCandidateAddressFill;
+        private int _verifyGeneration;
+        private bool _closing;
+        private ConnectionWizardMode _mode = ConnectionWizardMode.Scan;
 
+        internal ConnectionWizardMode Mode { get { return _mode; } }
+        internal XiaomiScanPanel ScanPanel { get; private set; }
+        internal Label HeaderTitleLabel { get; private set; }
+        internal Label HeaderSubtitleLabel { get; private set; }
         internal ListBox DeviceList { get; private set; }
         internal Button RescanButton { get; private set; }
-        internal Button ImportButton { get; private set; }
         internal Label DiscoveryStatusLabel { get; private set; }
         internal TextBox AddressBox { get; private set; }
         internal TextBox TokenBox { get; private set; }
@@ -26,6 +41,7 @@ namespace MiPurifierNext
         internal Label StatusLabel { get; private set; }
         internal Button TokenHelpButton { get; private set; }
         internal CheckBox RememberCheckBox { get; private set; }
+        internal Button ModeSwitchButton { get; private set; }
         internal Button ConnectButton { get; private set; }
         internal Button LaterButton { get; private set; }
         public DeviceConnection Connection { get; private set; }
@@ -38,31 +54,51 @@ namespace MiPurifierNext
         }
 
         public ConnectionWizardForm(ConnectionTester tester, string initialNotice)
-            : this(tester, initialNotice, UiCompactPalette.Current(), LanDiscovery.Discover)
+            : this(tester, initialNotice, UiCompactPalette.Current(), LanDiscovery.Discover, null)
         {
         }
 
         internal ConnectionWizardForm(ConnectionTester tester, string initialNotice, UiCompactPalette palette)
-            : this(tester, initialNotice, palette, LanDiscovery.Discover)
+            : this(tester, initialNotice, palette, LanDiscovery.Discover, null)
         {
         }
 
         internal ConnectionWizardForm(ConnectionTester tester, string initialNotice, UiCompactPalette palette,
             Func<int, List<DiscoveryCandidate>> discover)
+            : this(tester, initialNotice, palette, discover, null)
+        {
+        }
+
+        internal ConnectionWizardForm(ConnectionTester tester, string initialNotice, UiCompactPalette palette,
+            Func<int, List<DiscoveryCandidate>> discover, IXiaomiImportService scanService)
         {
             _tester = tester ?? new ConnectionTester();
             _palette = palette ?? UiCompactPalette.Current();
             _discover = discover ?? delegate { return new List<DiscoveryCandidate>(); };
             InitialNotice = initialNotice;
-            BuildUi();
+            BuildUi(scanService);
             Shown += delegate
             {
-                BeginDiscovery();
-                if (AddressBox.Text.Length == 0) DeviceList.Focus(); else TokenBox.Focus();
+                if (_mode == ConnectionWizardMode.Scan)
+                {
+                    ScanPanel.BeginImport();
+                    if (ScanPanel.CanFocus) ActiveControl = ScanPanel; else if (LaterButton.CanFocus) ActiveControl = LaterButton;
+                }
+                else
+                {
+                    BeginDiscovery();
+                    if (AddressBox.Text.Length == 0) DeviceList.Focus(); else TokenBox.Focus();
+                }
+            };
+            FormClosing += delegate
+            {
+                _closing = true;
+                _verifyGeneration++;
+                if (ScanPanel != null) { try { ScanPanel.Cancel(); } catch { } }
             };
         }
 
-        private void BuildUi()
+        private void BuildUi(IXiaomiImportService scanService)
         {
             Text = Program.ProductName + " · 连接设备";
             StartPosition = FormStartPosition.CenterScreen;
@@ -73,7 +109,7 @@ namespace MiPurifierNext
             ShowInTaskbar = true;
             AutoScaleDimensions = new SizeF(96f, 96f);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(580, 636);
+            ClientSize = new Size(580, 666);
             BackColor = _palette.Background;
             ForeColor = _palette.Text;
             Font = UiTheme.Font(12f, FontStyle.Regular);
@@ -82,30 +118,25 @@ namespace MiPurifierNext
             int left = 32;
             int width = 516;
 
-            Controls.Add(NewLabel("连接净化器", left, 20, width, 34, UiTheme.Font(22f, FontStyle.Bold), _palette.Text));
-            Controls.Add(NewLabel("连接同一局域网内的净化器。可手动填写，或扫码从米家账号导入。",
-                left, 56, width, 36, UiTheme.Font(12f, FontStyle.Regular), _palette.Muted));
+            HeaderTitleLabel = NewLabel("扫码连接净化器", left, 20, width, 34, UiTheme.Font(22f, FontStyle.Bold), _palette.Text);
+            HeaderSubtitleLabel = NewLabel("用米家 App 扫码，选择净化器后验证并连接。",
+                left, 56, width, 36, UiTheme.Font(12f, FontStyle.Regular), _palette.Muted);
+            Controls.Add(HeaderTitleLabel);
+            Controls.Add(HeaderSubtitleLabel);
 
             Panel divider = new Panel();
             divider.Left = left; divider.Top = 100; divider.Width = width; divider.Height = 1;
             divider.BackColor = _palette.Line;
             Controls.Add(divider);
 
-            Controls.Add(NewLabel("局域网设备", left, 110, 120, 22, UiTheme.Font(11.5f, FontStyle.Bold), _palette.Text));
-            RescanButton = NewSecondaryButton("重新扫描", left + width - 116, 106, 116, 28);
-            RescanButton.TabIndex = 1;
+            // 手动令牌页面：完整保留原有发现、地址、令牌与帮助能力，只在手动模式显示。
+            AddManual(NewLabel("局域网设备", left, 110, width, 22, UiTheme.Font(11.5f, FontStyle.Bold), _palette.Text));
+            RescanButton = AddManual(NewSecondaryButton("重新扫描", left + width - 116, 106, 116, 28));
+            RescanButton.TabIndex = 2;
             RescanButton.AccessibleName = "重新扫描局域网设备";
             RescanButton.Click += delegate { BeginDiscovery(); };
-            Controls.Add(RescanButton);
 
-            ImportButton = NewSecondaryButton("从米家账号导入（扫码）", left + width - 116 - 8 - 176, 106, 176, 28);
-            ImportButton.TabIndex = 2;
-            ImportButton.AccessibleName = "从米家账号导入设备连接（扫码）";
-            ImportButton.AccessibleDescription = "用米家 App 扫码读取净化器地址和令牌并回填；账号会话不会保存";
-            ImportButton.Click += delegate { ShowImportDialog(); };
-            Controls.Add(ImportButton);
-
-            DeviceList = new ListBox();
+            DeviceList = AddManual(new ListBox());
             DeviceList.Left = left; DeviceList.Top = 140; DeviceList.Width = width; DeviceList.Height = 62;
             DeviceList.Font = UiTheme.Font(11.5f, FontStyle.Regular);
             DeviceList.ForeColor = _palette.Text;
@@ -116,40 +147,39 @@ namespace MiPurifierNext
             DeviceList.DrawMode = DrawMode.OwnerDrawFixed;
             DeviceList.ItemHeight = 28;
             DeviceList.DrawItem += DeviceListDrawItem;
+            DeviceList.TabIndex = 1;
             DeviceList.AccessibleName = "发现的局域网设备";
             DeviceList.AccessibleDescription = "选择一台设备后自动填写地址，也可以手动修改下方地址";
             DeviceList.SelectedIndexChanged += delegate
             {
+                if (_suppressCandidateAddressFill) return;
                 DiscoveryCandidate candidate = DeviceList.SelectedItem as DiscoveryCandidate;
                 if (candidate != null) AddressBox.Text = candidate.Address;
             };
-            Controls.Add(DeviceList);
 
-            DiscoveryStatusLabel = NewLabel("", left, 206, width, 18, UiTheme.Font(10.5f, FontStyle.Regular), _palette.Muted);
+            DiscoveryStatusLabel = AddManual(NewLabel("", left, 206, width, 18, UiTheme.Font(10.5f, FontStyle.Regular), _palette.Muted));
             DiscoveryStatusLabel.AccessibleRole = AccessibleRole.StaticText;
-            Controls.Add(DiscoveryStatusLabel);
 
-            Controls.Add(NewLabel("设备地址", left, 232, width, 20, UiTheme.Font(11.5f, FontStyle.Bold), _palette.Text));
-            AddressBox = NewTextBox(left, 254, width);
+            AddManual(NewLabel("设备地址", left, 232, width, 20, UiTheme.Font(11.5f, FontStyle.Bold), _palette.Text));
+            AddressBox = AddManual(NewTextBox(left, 254, width));
+            AddressBox.TabIndex = 3;
             AddressBox.AccessibleName = "设备地址";
             AddressBox.AccessibleDescription = "净化器在同一局域网中的 IPv4 地址，可手动填写";
             AddressBox.TextChanged += delegate { OnFieldEdited(AddressErrorLabel); };
             AddressBox.Leave += delegate { ValidateAddressField(); };
-            Controls.Add(AddressBox);
 
-            Controls.Add(NewLabel("从上方选择设备，或在此手动填写 IPv4 地址。发现不到时仍可继续连接。",
+            AddManual(NewLabel("从上方选择设备，或在此手动填写 IPv4 地址。发现不到时仍可继续连接。",
                 left, 288, width, 20, UiTheme.Font(10.5f, FontStyle.Regular), _palette.Muted));
-            AddressErrorLabel = NewLabel("", left, 308, width, 18, UiTheme.Font(10.5f, FontStyle.Regular), _palette.Error);
+            AddressErrorLabel = AddManual(NewLabel("", left, 308, width, 18, UiTheme.Font(10.5f, FontStyle.Regular), _palette.Error));
             AddressErrorLabel.Visible = false;
-            Controls.Add(AddressErrorLabel);
 
-            Controls.Add(NewLabel("设备令牌", left, 336, width - 172, 20, UiTheme.Font(11.5f, FontStyle.Bold), _palette.Text));
-            TokenHelpButton = NewLinkButton("如何获取地址和令牌？", left + width - 164, 331, 164, 26);
+            AddManual(NewLabel("设备令牌", left, 336, width - 172, 20, UiTheme.Font(11.5f, FontStyle.Bold), _palette.Text));
+            TokenHelpButton = AddManual(NewLinkButton("如何获取地址和令牌？", left + width - 164, 331, 164, 26));
             TokenHelpButton.TabIndex = 4;
             TokenHelpButton.AccessibleName = "查看获取设备地址和令牌的步骤";
             TokenHelpButton.Click += delegate { ShowConnectionGuide(); };
-            Controls.Add(TokenHelpButton);
-            TokenBox = NewTextBox(left, 358, width);
+            TokenBox = AddManual(NewTextBox(left, 358, width));
+            TokenBox.TabIndex = 5;
             TokenBox.UseSystemPasswordChar = true;
             TokenBox.MaxLength = 64;
             TokenBox.ShortcutsEnabled = true;
@@ -172,19 +202,31 @@ namespace MiPurifierNext
             tokenMenu.Items.Add(selectAllItem);
             TokenBox.ContextMenuStrip = tokenMenu;
             TokenBox.Disposed += delegate { tokenMenu.Dispose(); };
-            Controls.Add(TokenBox);
 
-            Controls.Add(NewLabel("32 个十六进制字符，只需录入一次，不是小米账号密码。\r\n令牌仅保存在本机，并由 Windows 当前用户加密保护。",
+            AddManual(NewLabel("32 个十六进制字符，只需录入一次，不是小米账号密码。\r\n令牌仅保存在本机，并由 Windows 当前用户加密保护。",
                 left, 392, width, 38, UiTheme.Font(10.5f, FontStyle.Regular), _palette.Muted));
-            TokenErrorLabel = NewLabel("", left, 430, width, 18, UiTheme.Font(10.5f, FontStyle.Regular), _palette.Error);
+            TokenErrorLabel = AddManual(NewLabel("", left, 430, width, 18, UiTheme.Font(10.5f, FontStyle.Regular), _palette.Error));
             TokenErrorLabel.Visible = false;
-            Controls.Add(TokenErrorLabel);
+            // 扫码页面：默认主界面，独立滚动/取消/清理状态。
+            ScanPanel = scanService == null ? new XiaomiScanPanel(_palette) : new XiaomiScanPanel(_palette, scanService);
+            ScanPanel.Left = left; ScanPanel.Top = 110; ScanPanel.Width = width; ScanPanel.Height = 364;
+            ScanPanel.TabIndex = 0;
+            ScanPanel.StateChanged += delegate { OnScanStateChanged(); };
+            ScanPanel.StatusChanged += delegate(string text, Color color, bool alert)
+            {
+                if (_mode == ConnectionWizardMode.Scan && !_closing) SetStatus(text, color, alert);
+            };
+            ScanPanel.VerifyRequested += delegate(XiaomiImportDevice device)
+            {
+                if (_mode == ConnectionWizardMode.Scan) BeginScanVerification(device);
+            };
+            Controls.Add(ScanPanel);
 
             Controls.Add(NewLabel("测试成功前不保存；扫码导入不保存账号会话，仍需完成本地测试。",
-                left, 454, width, 20, UiTheme.Font(10.5f, FontStyle.Regular), _palette.Muted));
+                left, 480, width, 20, UiTheme.Font(10.5f, FontStyle.Regular), _palette.Muted));
 
             RememberCheckBox = new CheckBox();
-            RememberCheckBox.Left = left; RememberCheckBox.Top = 478; RememberCheckBox.Width = width; RememberCheckBox.Height = 24;
+            RememberCheckBox.Left = left; RememberCheckBox.Top = 504; RememberCheckBox.Width = width; RememberCheckBox.Height = 24;
             RememberCheckBox.Text = "在本机记住此连接（Windows 当前用户加密）";
             RememberCheckBox.Checked = true;
             RememberCheckBox.Font = UiTheme.Font(10.5f, FontStyle.Regular);
@@ -194,38 +236,225 @@ namespace MiPurifierNext
             RememberCheckBox.UseMnemonic = false;
             RememberCheckBox.AccessibleName = "在本机记住此连接";
             RememberCheckBox.AccessibleDescription = "勾选时使用 Windows DPAPI 保存连接；取消后仅本次运行有效";
+            RememberCheckBox.TabIndex = 6;
             Controls.Add(RememberCheckBox);
 
-            StatusLabel = NewLabel("", left, 506, width, 40, UiTheme.Font(11f, FontStyle.Regular), _palette.Muted);
+            StatusLabel = NewLabel("", left, 530, width, 46, UiTheme.Font(11f, FontStyle.Regular), _palette.Muted);
+            StatusLabel.AccessibleName = "连接状态";
             StatusLabel.AccessibleRole = AccessibleRole.StaticText;
             Controls.Add(StatusLabel);
 
-            LaterButton = NewSecondaryButton("稍后设置", 248, 564, 108, 40);
+            Panel footerLine = new Panel();
+            footerLine.Left = left; footerLine.Top = 582; footerLine.Width = width; footerLine.Height = 1;
+            footerLine.BackColor = _palette.Line;
+            Controls.Add(footerLine);
+
+            ModeSwitchButton = NewSecondaryButton("使用设备令牌手动连接", left, 596, 188, 40);
+            ModeSwitchButton.TabIndex = 7;
+            ModeSwitchButton.AccessibleName = "使用设备令牌手动连接";
+            ModeSwitchButton.Click += delegate { OnModeSwitch(); };
+            Controls.Add(ModeSwitchButton);
+
+            LaterButton = NewSecondaryButton("稍后设置", 230, 596, 120, 40);
             LaterButton.TabIndex = 8;
             LaterButton.DialogResult = DialogResult.Cancel;
             LaterButton.AccessibleName = "稍后设置";
             Controls.Add(LaterButton);
 
-            ConnectButton = NewPrimaryButton("测试并连接", 368, 564, 180, 40);
-            ConnectButton.TabIndex = 7;
-            ConnectButton.AccessibleName = "测试并连接";
-            ConnectButton.Click += delegate { BeginConnectionTest(); };
+            ConnectButton = NewPrimaryButton("验证并连接", 368, 596, 180, 40);
+            ConnectButton.TabIndex = 9;
+            ConnectButton.AccessibleName = "验证并连接";
+            ConnectButton.Click += delegate { OnPrimaryClicked(); };
             Controls.Add(ConnectButton);
 
             AcceptButton = ConnectButton;
             CancelButton = LaterButton;
-            DeviceList.TabIndex = 0;
-            AddressBox.TabIndex = 3;
-            TokenBox.TabIndex = 5;
-            RememberCheckBox.TabIndex = 6;
 
+            UpdateModeUi();
+        }
+
+        private T AddManual<T>(T control) where T : Control
+        {
+            _manualControls.Add(control);
+            Controls.Add(control);
+            return control;
+        }
+
+        private void UpdateModeUi()
+        {
+            bool scan = _mode == ConnectionWizardMode.Scan;
+            ScanPanel.Visible = scan;
+            for (int i = 0; i < _manualControls.Count; i++) _manualControls[i].Visible = !scan;
+            HeaderTitleLabel.Text = scan ? "扫码连接净化器" : "手动连接净化器";
             if (!string.IsNullOrEmpty(InitialNotice))
-                SetStatus(InitialNotice, _palette.Error);
-            UpdateDiscoveryControls();
+            {
+                HeaderSubtitleLabel.Text = InitialNotice;
+                HeaderSubtitleLabel.ForeColor = _palette.Error;
+            }
+            else
+            {
+                HeaderSubtitleLabel.Text = scan ? "用米家 App 扫码，选择净化器后验证并连接。" : "使用局域网地址和 32 位设备令牌连接。";
+                HeaderSubtitleLabel.ForeColor = _palette.Muted;
+            }
+            ModeSwitchButton.Text = scan ? "使用设备令牌手动连接" : "返回扫码登录";
+            ModeSwitchButton.AccessibleName = scan ? "使用设备令牌手动连接" : "返回米家账号扫码登录";
+            UpdateStatusAlignment();
+            SyncPrimaryAction();
+        }
+
+        private void OnScanStateChanged()
+        {
+            if (_closing || IsDisposed) return;
+            UpdateStatusAlignment();
+            SyncPrimaryAction();
+            if (_mode != ConnectionWizardMode.Scan || _scanVerifying || !Visible) return;
+            XiaomiImportUiState state = ScanPanel.UiState;
+            if ((state == XiaomiImportUiState.WaitingForScan || state == XiaomiImportUiState.Expired ||
+                 state == XiaomiImportUiState.Error || state == XiaomiImportUiState.Empty) &&
+                ConnectButton.CanFocus && (ActiveControl == null || ActiveControl == LaterButton || ActiveControl == ModeSwitchButton || ActiveControl == ScanPanel))
+                ActiveControl = ConnectButton;
+        }
+
+        private void SyncPrimaryAction()
+        {
+            if (ConnectButton == null) return;
+            UiPillButton pill = ConnectButton as UiPillButton;
+            if (_mode == ConnectionWizardMode.Scan)
+            {
+                if (_scanVerifying)
+                {
+                    ConnectButton.Text = "正在验证连接…";
+                    ConnectButton.Enabled = false;
+                    ConnectButton.AccessibleName = "正在验证连接";
+                    SetButtonKind(pill, UiButtonKind.Primary);
+                }
+                else
+                {
+                    ConnectButton.Text = ScanPanel.PrimaryActionText;
+                    ConnectButton.Enabled = ScanPanel.PrimaryActionEnabled;
+                    ConnectButton.AccessibleName = ScanPanel.PrimaryActionText;
+                    SetButtonKind(pill, ScanPanel.PrimaryActionIsPrimary ? UiButtonKind.Primary : UiButtonKind.Secondary);
+                }
+            }
+            else
+            {
+                ConnectButton.Text = _busy ? "正在测试连接…" : "测试并连接";
+                ConnectButton.Enabled = !_busy;
+                ConnectButton.AccessibleName = ConnectButton.Text;
+                SetButtonKind(pill, UiButtonKind.Primary);
+            }
+            if (ModeSwitchButton != null) ModeSwitchButton.Enabled = !_scanVerifying && !_busy && !_discovering;
+            if (RememberCheckBox != null) RememberCheckBox.Enabled = !_scanVerifying && !_busy;
+        }
+
+        private static void SetButtonKind(UiPillButton pill, UiButtonKind kind)
+        {
+            if (pill == null || pill.Kind == kind) return;
+            pill.Kind = kind;
+            pill.Invalidate();
+        }
+
+        private void OnPrimaryClicked()
+        {
+            if (_mode == ConnectionWizardMode.Scan)
+            {
+                if (!_scanVerifying && ScanPanel.PrimaryActionEnabled) ScanPanel.PerformPrimaryAction();
+            }
+            else
+            {
+                BeginConnectionTest();
+            }
+        }
+
+        private void OnModeSwitch()
+        {
+            if (_scanVerifying || _busy || _discovering) return;
+            if (_mode == ConnectionWizardMode.Scan) SwitchToManualMode();
+            else SwitchToScanMode();
+        }
+
+        internal void SwitchToManualMode()
+        {
+            if (_scanVerifying) return;
+            XiaomiImportDevice selected = ScanPanel.SelectedDevice;
+            ScanPanel.Cancel();
+            _mode = ConnectionWizardMode.Manual;
+            UpdateModeUi();
+            SetError(AddressErrorLabel, "");
+            SetError(TokenErrorLabel, "");
+            if (selected != null && PrefillManualConnection(selected))
+                SetStatus("已带入扫码设备，可修改地址或令牌后测试并连接。", _palette.Muted, false);
+            else
+                SetStatus("", _palette.Muted, false);
+            BeginDiscovery();
+            if (AddressBox.Text.Length == 0) AddressBox.Focus(); else ConnectButton.Focus();
+        }
+
+        internal void SwitchToScanMode()
+        {
+            if (_busy || _discovering || _scanVerifying) return;
+            _mode = ConnectionWizardMode.Scan;
+            UpdateModeUi();
+            SetStatus("", _palette.Muted, false);
+            ScanPanel.BeginImport();
+            if (ModeSwitchButton.CanFocus) ActiveControl = ModeSwitchButton;
+        }
+
+        internal bool PrefillManualConnection(XiaomiImportDevice device)
+        {
+            if (device == null || !device.HasValidConnectionInfo) return false;
+            AddressBox.Text = device.Address;
+            TokenBox.Text = device.Token;
+            SetError(AddressErrorLabel, "");
+            SetError(TokenErrorLabel, "");
+            return true;
+        }
+
+        private void BeginScanVerification(XiaomiImportDevice device)
+        {
+            if (_closing || _scanVerifying || device == null || !device.HasValidConnectionInfo) return;
+            int generation = ++_verifyGeneration;
+            _scanVerifying = true;
+            ScanPanel.Enabled = false;
+            UseWaitCursor = true;
+            SyncPrimaryAction();
+            SetStatus("正在验证本地连接…", _palette.Muted, false);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                ConnectionTestResult result = TestConnectionOnce(device.Address, device.Token);
+                PostToUi(delegate
+                {
+                    if (_closing || IsDisposed || generation != _verifyGeneration) return;
+                    FinishScanVerification(result);
+                });
+            });
+        }
+
+        private void FinishScanVerification(ConnectionTestResult result)
+        {
+            _scanVerifying = false;
+            ScanPanel.Enabled = true;
+            UseWaitCursor = false;
+            if (FinishSuccessfulConnection(result)) return;
+            SyncPrimaryAction();
+            ScanPanel.ShowVerificationFailure(ScanVerificationFailureMessage(result));
+            if (ConnectButton.CanFocus) ConnectButton.Focus();
+        }
+
+        private static string ScanVerificationFailureMessage(ConnectionTestResult result)
+        {
+            if (result == null) return "本地连接测试失败，请重试或切换手动连接。";
+            if (result.FailureKind == ConnectionTestFailureKind.Token || result.FailureKind == ConnectionTestFailureKind.TokenRejected)
+                return "设备拒绝了该令牌或协议不兼容。请重试，或切换手动连接核对。";
+            if (result.FailureKind == ConnectionTestFailureKind.Timeout)
+                return "读取状态超时。请确认设备在线后重试，或切换手动连接。";
+            if (result.FailureKind == ConnectionTestFailureKind.Address)
+                return "设备地址无效。请重试，或切换手动连接检查地址。";
+            return "设备无响应或无法连接。请确认同一局域网和 UDP 54321，或切换手动连接。";
         }
         internal void BeginDiscovery()
         {
-            if (_discovering || _busy) return;
+            if (_closing || _discovering || _busy) return;
             _discovering = true;
             UpdateDiscoveryControls();
             SetDiscoveryStatus("正在查找局域网设备…", _palette.Muted);
@@ -235,18 +464,13 @@ namespace MiPurifierNext
                 try { found = _discover(1500); }
                 catch { found = new List<DiscoveryCandidate>(); }
                 if (found == null) found = new List<DiscoveryCandidate>();
-                try
-                {
-                    if (!IsDisposed && IsHandleCreated)
-                        BeginInvoke((Action)delegate { FinishDiscovery(found); });
-                }
-                catch { }
+                PostToUi(delegate { FinishDiscovery(found); });
             });
         }
 
         private void FinishDiscovery(List<DiscoveryCandidate> found)
         {
-            if (IsDisposed) return;
+            if (_closing || IsDisposed) return;
             _discovering = false;
             UpdateDiscoveryControls();
             ApplyDiscoveryResults(found);
@@ -254,6 +478,8 @@ namespace MiPurifierNext
 
         internal void ApplyDiscoveryResults(List<DiscoveryCandidate> candidates)
         {
+            bool hadAddress = (AddressBox.Text ?? "").Trim().Length > 0;
+            string currentAddress = (AddressBox.Text ?? "").Trim();
             DeviceList.BeginUpdate();
             try
             {
@@ -263,14 +489,36 @@ namespace MiPurifierNext
                     for (int i = 0; i < candidates.Count; i++)
                         if (candidates[i] != null) DeviceList.Items.Add(candidates[i]);
                 }
+                DeviceList.SelectedIndex = -1;
+                if (DeviceList.Items.Count > 0)
+                {
+                    int target = -1;
+                    if (!hadAddress) target = 0;
+                    else
+                    {
+                        for (int i = 0; i < DeviceList.Items.Count; i++)
+                        {
+                            DiscoveryCandidate candidate = DeviceList.Items[i] as DiscoveryCandidate;
+                            if (candidate != null && string.Equals(candidate.Address, currentAddress, StringComparison.OrdinalIgnoreCase))
+                            {
+                                target = i;
+                                break;
+                            }
+                        }
+                    }
+                    if (target >= 0)
+                    {
+                        _suppressCandidateAddressFill = true;
+                        try { DeviceList.SelectedIndex = target; }
+                        finally { _suppressCandidateAddressFill = false; }
+                    }
+                }
             }
             finally { DeviceList.EndUpdate(); }
 
             if (DeviceList.Items.Count > 0)
             {
-                bool wasEmpty = (AddressBox.Text ?? "").Trim().Length == 0;
-                DeviceList.SelectedIndex = 0;
-                if (wasEmpty && DeviceList.SelectedItem != null)
+                if (!hadAddress && DeviceList.SelectedItem != null)
                     AddressBox.Text = ((DiscoveryCandidate)DeviceList.SelectedItem).Address;
                 SetDiscoveryStatus("发现 " + DeviceList.Items.Count + " 台局域网设备。选择一项，或手动修改地址。", _palette.Text);
             }
@@ -279,33 +527,6 @@ namespace MiPurifierNext
                 SetDiscoveryStatus("未自动发现设备。可点“重新扫描”，或在下方手动填写地址。", _palette.Muted);
                 if (Visible && (AddressBox.Text ?? "").Trim().Length == 0) AddressBox.Focus();
             }
-        }
-
-        internal XiaomiImportForm CreateImportForm()
-        {
-            return new XiaomiImportForm(_palette, new XiaomiImportService());
-        }
-
-        private void ShowImportDialog()
-        {
-            if (_busy || _discovering) return;
-            using (XiaomiImportForm form = CreateImportForm())
-            {
-                if (form.ShowDialog(this) == DialogResult.OK && form.SelectedDevice != null)
-                    ApplyImportedDevice(form.SelectedDevice);
-            }
-        }
-
-        internal bool ApplyImportedDevice(XiaomiImportDevice device)
-        {
-            if (device == null || !device.HasValidConnectionInfo) return false;
-            AddressBox.Text = device.Address;
-            TokenBox.Text = device.Token;
-            SetError(AddressErrorLabel, "");
-            SetError(TokenErrorLabel, "");
-            SetStatus("已从米家账号导入，请点击“测试并连接”完成验证。", _palette.StatusDot);
-            if (ConnectButton.CanFocus) ConnectButton.Focus();
-            return true;
         }
 
         internal ConnectionGuideForm CreateConnectionGuide()
@@ -347,45 +568,47 @@ namespace MiPurifierNext
             {
                 if (!DeviceConnection.IsValidIPv4(address)) AddressBox.Focus();
                 else TokenBox.Focus();
-                SetStatus("请先修正上面标出的内容。", _palette.Error);
+                SetStatus("请先修正上面标出的内容。", _palette.Error, true);
             }
             return ok;
         }
 
         internal void BeginConnectionTest()
         {
-            if (_busy) return;
+            if (_closing || _busy) return;
             string address;
             string token;
             if (!PrepareTest(out address, out token)) return;
             SetBusy(true);
-            SetStatus("正在连接设备并读取状态…", _palette.Muted);
+            SetStatus("正在连接设备并读取状态…", _palette.Muted, false);
             ThreadPool.QueueUserWorkItem(delegate
             {
-                ConnectionTestResult result;
-                try { result = _tester.Test(address, token, 1200); }
-                catch { result = ConnectionTestResult.Fail(ConnectionTestFailureKind.Device, "连接测试失败，请稍后重试。"); }
-                try
-                {
-                    if (!IsDisposed && IsHandleCreated)
-                        BeginInvoke((Action)delegate { FinishTest(result); });
-                }
-                catch { }
+                ConnectionTestResult result = TestConnectionOnce(address, token);
+                PostToUi(delegate { FinishTest(result); });
             });
+        }
+
+        private ConnectionTestResult TestConnectionOnce(string address, string token)
+        {
+            try { return _tester.Test(address, token, 1200); }
+            catch { return ConnectionTestResult.Fail(ConnectionTestFailureKind.Device, "连接测试失败，请稍后重试。"); }
+        }
+
+        private bool FinishSuccessfulConnection(ConnectionTestResult result)
+        {
+            if (result == null || !result.Success || result.Connection == null) return false;
+            Connection = result.Connection;
+            SetStatus(RememberConnection ? "连接测试成功，正在保存。" : "连接测试成功，仅本次运行有效。", _palette.StatusDot, false);
+            DialogResult = DialogResult.OK;
+            Close();
+            return true;
         }
 
         private void FinishTest(ConnectionTestResult result)
         {
-            if (IsDisposed) return;
+            if (_closing || IsDisposed) return;
             SetBusy(false);
-            if (result != null && result.Success && result.Connection != null)
-            {
-                Connection = result.Connection;
-                SetStatus(RememberConnection ? "连接测试成功，正在保存。" : "连接测试成功，仅本次运行有效。", _palette.StatusDot);
-                DialogResult = DialogResult.OK;
-                Close();
-                return;
-            }
+            if (FinishSuccessfulConnection(result)) return;
             if (result == null) result = ConnectionTestResult.Fail(ConnectionTestFailureKind.Device, "连接测试失败，请稍后重试。");
             if (result.FailureKind == ConnectionTestFailureKind.Address)
             {
@@ -400,7 +623,7 @@ namespace MiPurifierNext
             }
             else
             {
-                SetStatus(result.Message, _palette.Error);
+                SetStatus(result.Message, _palette.Error, true);
             }
         }
 
@@ -410,11 +633,6 @@ namespace MiPurifierNext
             AddressBox.Enabled = !busy;
             TokenBox.Enabled = !busy;
             TokenHelpButton.Enabled = !busy;
-            ImportButton.Enabled = !busy && !_discovering;
-            RememberCheckBox.Enabled = !busy;
-            ConnectButton.Enabled = !busy;
-            LaterButton.Enabled = !busy;
-            ConnectButton.Text = busy ? "正在测试连接…" : "测试并连接";
             UseWaitCursor = busy;
             UpdateDiscoveryControls();
         }
@@ -424,17 +642,17 @@ namespace MiPurifierNext
             bool enabled = !_busy && !_discovering;
             DeviceList.Enabled = enabled;
             RescanButton.Enabled = enabled;
-            ImportButton.Enabled = enabled;
             RescanButton.Text = _discovering ? "正在扫描…" : "重新扫描";
+            SyncPrimaryAction();
         }
 
         private void OnFieldEdited(Label errorLabel)
         {
             SetError(errorLabel, "");
-            if (_busy) return;
+            if (_closing || _busy) return;
             if (AddressErrorLabel.Text.Length == 0 && TokenErrorLabel.Text.Length == 0 &&
                 StatusLabel.ForeColor.ToArgb() == _palette.Error.ToArgb())
-                SetStatus("", _palette.Muted);
+                SetStatus("", _palette.Muted, false);
         }
 
         private void ValidateAddressField()
@@ -455,10 +673,19 @@ namespace MiPurifierNext
             else SetError(TokenErrorLabel, "");
         }
 
-        private void SetStatus(string text, Color color)
+        private void SetStatus(string text, Color color, bool alert)
         {
             StatusLabel.Text = text ?? "";
             StatusLabel.ForeColor = color;
+            StatusLabel.AccessibleRole = alert ? AccessibleRole.Alert : AccessibleRole.StaticText;
+            UpdateStatusAlignment();
+        }
+
+        private void UpdateStatusAlignment()
+        {
+            if (StatusLabel == null) return;
+            bool centered = _mode == ConnectionWizardMode.Scan && ScanPanel != null && ScanPanel.UiState != XiaomiImportUiState.Ready;
+            StatusLabel.TextAlign = centered ? ContentAlignment.MiddleCenter : ContentAlignment.MiddleLeft;
         }
 
         private void SetDiscoveryStatus(string text, Color color)
@@ -573,6 +800,26 @@ namespace MiPurifierNext
             button.Cursor = Cursors.Hand;
             button.UseMnemonic = false;
             return button;
+        }
+
+        private void PostToUi(Action action)
+        {
+            try
+            {
+                if (!_closing && !IsDisposed && IsHandleCreated) BeginInvoke(action);
+            }
+            catch { }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _closing = true;
+                _verifyGeneration++;
+                if (ScanPanel != null) { try { ScanPanel.Cancel(); } catch { } }
+            }
+            base.Dispose(disposing);
         }
     }
 }
