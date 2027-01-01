@@ -35,5 +35,22 @@ foreach ($file in $docFiles) {
         }
     }
 }
+$sensitiveSources = @(
+    'src\XiaomiCloudProtocol.cs',
+    'src\XiaomiCloudTransport.cs',
+    'src\XiaomiQrLogin.cs',
+    'src\XiaomiCloudDirectory.cs',
+    'src\XiaomiImportModels.cs',
+    'src\XiaomiImportService.cs',
+    'src\XiaomiImportForm.cs'
+)
+foreach ($relative in $sensitiveSources) {
+    $path = Join-Path $root $relative
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "missing sensitive cloud source: $relative" }
+    $text = [IO.File]::ReadAllText($path)
+    if ($text -match 'AppLog\.|\bConsole\.Write|\bDebug\.Write|\bTrace\.Write') {
+        throw "cloud import source must not write logs directly: $relative"
+    }
+}
 Write-Host '[PASS] repository text privacy and secret-shape scan'
 exit 0

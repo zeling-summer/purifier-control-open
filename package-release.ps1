@@ -34,7 +34,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $root $name) -Destination (Join-Path $stage $name) -Force
     }
     New-Item -ItemType Directory -Path (Join-Path $stage 'docs\images') -Force | Out-Null
-    foreach ($doc in @('quick-start.md', 'supported-devices.md', 'troubleshooting.md', 'getting-token.md', 'connection-guide.md', 'privacy.md')) {
+    foreach ($doc in @('quick-start.md', 'supported-devices.md', 'troubleshooting.md', 'getting-token.md', 'connection-guide.md', 'privacy.md', 'THIRD_PARTY_NOTICES.md')) {
         Copy-Item -LiteralPath (Join-Path $root ('docs\' + $doc)) -Destination (Join-Path $stage ('docs\' + $doc)) -Force
     }
     Copy-Item -Path (Join-Path $root 'docs\images\*.png') -Destination (Join-Path $stage 'docs\images') -Force
@@ -42,7 +42,7 @@ try {
     $required = @(
         '净控.exe', 'icons\purifier-control-open.ico', 'install.ps1', 'install.cmd', 'uninstall.ps1',
         'uninstall.cmd', 'README.md', 'LICENSE', 'config.example.json',
-        'docs\quick-start.md', 'docs\supported-devices.md', 'docs\troubleshooting.md', 'docs\getting-token.md', 'docs\connection-guide.md', 'docs\privacy.md',
+        'docs\quick-start.md', 'docs\supported-devices.md', 'docs\troubleshooting.md', 'docs\getting-token.md', 'docs\connection-guide.md', 'docs\privacy.md', 'docs\THIRD_PARTY_NOTICES.md',
         'docs\images\main-window.png', 'docs\images\connection-wizard.png', 'docs\images\connection-wizard-error.png',
         'docs\images\connection-guide.png', 'docs\images\settings-connection.png', 'docs\images\settings-advanced.png'
     )

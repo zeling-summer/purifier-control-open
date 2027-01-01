@@ -26,6 +26,10 @@ if ($publicText -match '[A-Za-z]:\\Users\\' -or $publicText -match '/Users/') { 
 
 $gettingToken = [IO.File]::ReadAllText((Join-Path $root 'docs\getting-token.md'))
 $readmeText = [IO.File]::ReadAllText((Join-Path $root 'README.md'))
+$privacyText = [IO.File]::ReadAllText((Join-Path $root 'docs\privacy.md'))
+$guideText = [IO.File]::ReadAllText((Join-Path $root 'docs\connection-guide.md'))
+$noticesPath = Join-Path $root 'docs\THIRD_PARTY_NOTICES.md'
+$adrPath = Join-Path $root 'docs\adr\0001-one-time-xiaomi-account-import.md'
 if (-not $readmeText.Contains('## 免责声明') -or -not $readmeText.Contains('没有隶属、合作、授权或背书关系')) { throw 'README 缺少免责声明。' }
 if (-not $gettingToken.Contains('**免责声明**') -or -not $gettingToken.Contains('没有隶属、合作、授权或背书关系')) { throw '获取令牌指南缺少免责声明。' }
 foreach ($needle in @(
@@ -43,5 +47,20 @@ if (-not $readmeText.Contains('## 更新')) { throw 'README 缺少「更新」�
 if ($readmeText.Contains('净控开源版.exe')) { throw 'README 仍指向旧 exe 名。' }
 if (-not $publicText.Contains('检查更新') -or -not $publicText.Contains('releases/latest')) { throw '公开文档缺少检查更新联网说明。' }
 if ($rawExample.IndexOf('"autoCheck"', [StringComparison]::Ordinal) -lt 0) { throw 'config.example.json 缺少 update.autoCheck。' }
+if (-not $readmeText.Contains('从米家账号导入（扫码）') -or -not $readmeText.Contains('账号会话') -or -not $readmeText.Contains('不提供云端控制')) { throw 'README 缺少扫码导入边界说明。' }
+if (-not $gettingToken.Contains('首选：在净控内扫码导入')) { throw '获取令牌指南缺少内置扫码导入首选路径。' }
+if (-not $guideText.Contains('方式一：从米家账号导入（扫码）') -or -not $guideText.Contains('方式二：手动填写地址和令牌')) { throw '连接指南缺少扫码与手动两种路径。' }
+foreach ($needle in @('account.xiaomi.com', 'sts.api.mijia.tech', 'core.api.mijia.tech', '只在', '不保存', '不提供云端控制')) {
+    if (-not $privacyText.Contains($needle)) { throw "隐私说明缺少扫码导入边界：$needle" }
+}
+foreach ($forbidden in @('不提供在线账号登录或二维码授权界面', '没有二维码登录', '不提供从账号提取令牌', '不登录或保存小米账号', '本项目不登录账号，也不自动提取')) {
+    if ($publicText.Contains($forbidden)) { throw "公开文档仍包含与内置扫码导入冲突的表述：$forbidden" }
+}
+if (-not (Test-Path -LiteralPath $noticesPath -PathType Leaf)) { throw '缺少 docs\THIRD_PARTY_NOTICES.md。' }
+$noticesText = [IO.File]::ReadAllText($noticesPath)
+if (-not $noticesText.Contains('Mijia Desktop') -or -not $noticesText.Contains('Xiaomi Cloud Tokens Extractor') -or -not $noticesText.Contains('MIT License')) { throw '第三方声明缺少 MIT 参考项目说明。' }
+if (-not (Test-Path -LiteralPath $adrPath -PathType Leaf)) { throw '缺少扫码导入 ADR。' }
+$adrText = [IO.File]::ReadAllText($adrPath)
+if (-not $adrText.Contains('一次性米家账号扫码导入') -or -not $adrText.Contains('不提供云端控制')) { throw 'ADR 缺少一次性扫码导入决策。' }
 Write-Host '[PASS] documentation links, example config, token guide steps and privacy scan'
 exit 0

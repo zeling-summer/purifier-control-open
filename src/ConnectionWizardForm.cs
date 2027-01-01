@@ -17,6 +17,7 @@ namespace MiPurifierNext
 
         internal ListBox DeviceList { get; private set; }
         internal Button RescanButton { get; private set; }
+        internal Button ImportButton { get; private set; }
         internal Label DiscoveryStatusLabel { get; private set; }
         internal TextBox AddressBox { get; private set; }
         internal TextBox TokenBox { get; private set; }
@@ -82,7 +83,7 @@ namespace MiPurifierNext
             int width = 516;
 
             Controls.Add(NewLabel("连接净化器", left, 20, width, 34, UiTheme.Font(22f, FontStyle.Bold), _palette.Text));
-            Controls.Add(NewLabel("使用局域网地址和设备令牌完成连接。净控不会询问或保存小米账号密码。",
+            Controls.Add(NewLabel("连接同一局域网内的净化器。可手动填写，或扫码从米家账号导入。",
                 left, 56, width, 36, UiTheme.Font(12f, FontStyle.Regular), _palette.Muted));
 
             Panel divider = new Panel();
@@ -90,12 +91,19 @@ namespace MiPurifierNext
             divider.BackColor = _palette.Line;
             Controls.Add(divider);
 
-            Controls.Add(NewLabel("局域网设备", left, 110, 260, 22, UiTheme.Font(11.5f, FontStyle.Bold), _palette.Text));
+            Controls.Add(NewLabel("局域网设备", left, 110, 120, 22, UiTheme.Font(11.5f, FontStyle.Bold), _palette.Text));
             RescanButton = NewSecondaryButton("重新扫描", left + width - 116, 106, 116, 28);
             RescanButton.TabIndex = 1;
             RescanButton.AccessibleName = "重新扫描局域网设备";
             RescanButton.Click += delegate { BeginDiscovery(); };
             Controls.Add(RescanButton);
+
+            ImportButton = NewSecondaryButton("从米家账号导入（扫码）", left + width - 116 - 8 - 176, 106, 176, 28);
+            ImportButton.TabIndex = 2;
+            ImportButton.AccessibleName = "从米家账号导入设备连接（扫码）";
+            ImportButton.AccessibleDescription = "用米家 App 扫码读取净化器地址和令牌并回填；账号会话不会保存";
+            ImportButton.Click += delegate { ShowImportDialog(); };
+            Controls.Add(ImportButton);
 
             DeviceList = new ListBox();
             DeviceList.Left = left; DeviceList.Top = 140; DeviceList.Width = width; DeviceList.Height = 62;
@@ -137,7 +145,7 @@ namespace MiPurifierNext
 
             Controls.Add(NewLabel("设备令牌", left, 336, width - 172, 20, UiTheme.Font(11.5f, FontStyle.Bold), _palette.Text));
             TokenHelpButton = NewLinkButton("如何获取地址和令牌？", left + width - 164, 331, 164, 26);
-            TokenHelpButton.TabIndex = 3;
+            TokenHelpButton.TabIndex = 4;
             TokenHelpButton.AccessibleName = "查看获取设备地址和令牌的步骤";
             TokenHelpButton.Click += delegate { ShowConnectionGuide(); };
             Controls.Add(TokenHelpButton);
@@ -172,7 +180,7 @@ namespace MiPurifierNext
             TokenErrorLabel.Visible = false;
             Controls.Add(TokenErrorLabel);
 
-            Controls.Add(NewLabel("测试成功前不保存；取消勾选则仅本次运行有效。不提供账号登录或二维码授权。",
+            Controls.Add(NewLabel("测试成功前不保存；扫码导入不保存账号会话，仍需完成本地测试。",
                 left, 454, width, 20, UiTheme.Font(10.5f, FontStyle.Regular), _palette.Muted));
 
             RememberCheckBox = new CheckBox();
@@ -193,13 +201,13 @@ namespace MiPurifierNext
             Controls.Add(StatusLabel);
 
             LaterButton = NewSecondaryButton("稍后设置", 248, 564, 108, 40);
-            LaterButton.TabIndex = 7;
+            LaterButton.TabIndex = 8;
             LaterButton.DialogResult = DialogResult.Cancel;
             LaterButton.AccessibleName = "稍后设置";
             Controls.Add(LaterButton);
 
             ConnectButton = NewPrimaryButton("测试并连接", 368, 564, 180, 40);
-            ConnectButton.TabIndex = 6;
+            ConnectButton.TabIndex = 7;
             ConnectButton.AccessibleName = "测试并连接";
             ConnectButton.Click += delegate { BeginConnectionTest(); };
             Controls.Add(ConnectButton);
@@ -207,9 +215,9 @@ namespace MiPurifierNext
             AcceptButton = ConnectButton;
             CancelButton = LaterButton;
             DeviceList.TabIndex = 0;
-            AddressBox.TabIndex = 2;
-            TokenBox.TabIndex = 4;
-            RememberCheckBox.TabIndex = 5;
+            AddressBox.TabIndex = 3;
+            TokenBox.TabIndex = 5;
+            RememberCheckBox.TabIndex = 6;
 
             if (!string.IsNullOrEmpty(InitialNotice))
                 SetStatus(InitialNotice, _palette.Error);
@@ -271,6 +279,33 @@ namespace MiPurifierNext
                 SetDiscoveryStatus("未自动发现设备。可点“重新扫描”，或在下方手动填写地址。", _palette.Muted);
                 if (Visible && (AddressBox.Text ?? "").Trim().Length == 0) AddressBox.Focus();
             }
+        }
+
+        internal XiaomiImportForm CreateImportForm()
+        {
+            return new XiaomiImportForm(_palette, new XiaomiImportService());
+        }
+
+        private void ShowImportDialog()
+        {
+            if (_busy || _discovering) return;
+            using (XiaomiImportForm form = CreateImportForm())
+            {
+                if (form.ShowDialog(this) == DialogResult.OK && form.SelectedDevice != null)
+                    ApplyImportedDevice(form.SelectedDevice);
+            }
+        }
+
+        internal bool ApplyImportedDevice(XiaomiImportDevice device)
+        {
+            if (device == null || !device.HasValidConnectionInfo) return false;
+            AddressBox.Text = device.Address;
+            TokenBox.Text = device.Token;
+            SetError(AddressErrorLabel, "");
+            SetError(TokenErrorLabel, "");
+            SetStatus("已从米家账号导入，请点击“测试并连接”完成验证。", _palette.StatusDot);
+            if (ConnectButton.CanFocus) ConnectButton.Focus();
+            return true;
         }
 
         internal ConnectionGuideForm CreateConnectionGuide()
@@ -375,6 +410,7 @@ namespace MiPurifierNext
             AddressBox.Enabled = !busy;
             TokenBox.Enabled = !busy;
             TokenHelpButton.Enabled = !busy;
+            ImportButton.Enabled = !busy && !_discovering;
             RememberCheckBox.Enabled = !busy;
             ConnectButton.Enabled = !busy;
             LaterButton.Enabled = !busy;
@@ -388,6 +424,7 @@ namespace MiPurifierNext
             bool enabled = !_busy && !_discovering;
             DeviceList.Enabled = enabled;
             RescanButton.Enabled = enabled;
+            ImportButton.Enabled = enabled;
             RescanButton.Text = _discovering ? "正在扫描…" : "重新扫描";
         }
 

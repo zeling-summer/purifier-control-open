@@ -39,6 +39,13 @@ namespace MiPurifierNext.Tests
             Run("config concurrent access", TestConfigConcurrency);
             Run("config reload and recovery", TestConfigReloadAndRecovery);
             Run("app data path resolution", TestAppPathResolution);
+            Run("xiaomi cloud protocol vectors", TestXiaomiCloudProtocolVectors);
+            Run("xiaomi qr login flow", TestXiaomiQrLoginFlow);
+            Run("xiaomi cloud directory flow", TestXiaomiCloudDirectoryFlow);
+            Run("xiaomi import form waiting and selection", TestXiaomiImportFormFlow);
+            Run("xiaomi import form states and retry", TestXiaomiImportFormStates);
+            Run("wizard applies imported device", TestWizardAppliesImportedDevice);
+            Run("xiaomi import end-to-end local flow", TestXiaomiImportEndToEndLocalFlow);
             Run("credential store protects connection", TestCredentialStoreProtectsConnection);
             Run("connection tester validates and connects", TestConnectionTesterValidationAndSuccess);
             Run("connection wizard inline validation", TestConnectionWizardInlineValidation);
@@ -1837,6 +1844,766 @@ namespace MiPurifierNext.Tests
             }
             finally { try { Directory.Delete(blockedRoot, true); } catch { } }
         }
+        private static void TestXiaomiCloudProtocolVectors()
+        {
+            byte[] prefix = new byte[] { 0, 1, 2, 3, 4, 5, 6, 7 };
+            Check(XiaomiCloudProtocol.CreateNonce(0x01020304L * 60L, prefix) == "AAECAwQFBgcBAgME", "nonce layout matches vector");
+            string deviceA = XiaomiCloudProtocol.NewDeviceId();
+            string deviceB = XiaomiCloudProtocol.NewDeviceId();
+            Check(deviceA.Length == 32 && Regex.IsMatch(deviceA, "^[0-9a-f]{32}$") && deviceA != deviceB, "device id is 32 lowercase hex chars and random");
+            Check(XiaomiCloudProtocol.StsClientSign("123", "abc") == Base64Sha1Text("nonce=123&abc"), "STS clientSign matches nonce/security format");
+            byte[] rc4 = XiaomiCloudProtocol.Rc4Drop1024(new byte[] { 1, 2, 3, 4, 5 }, new byte[16]);
+            Check(HexOfBytes(rc4) == "30abbcc7" + "c20b0160" + "9f23ee2d" + "5f6bb7df", "RFC 6229 RC4-drop1024 vector");
+            bool emptyKeyRejected = false;
+            try { XiaomiCloudProtocol.Rc4Drop1024(new byte[0], new byte[] { 1 }); }
+            catch (ArgumentException) { emptyKeyRejected = true; }
+            Check(emptyKeyRejected, "empty RC4 key is rejected");
+
+            const string security = "AAECAwQFBgcICQoLDA0ODw==";
+            const string nonce = "AAECAwQFBgcICQoL";
+            const string signedNonce = "Nz6YMO70n75ITJeXTWpiyXXLp6IBZ0yT0/hEJB0FDOg=";
+            string dataGet = "{\"params\":[{\"did\":\"123456789\",\"siid\":2,\"piid\":1}],\"datasource\":2}";
+            byte[] key;
+            Dictionary<string, string> fields = XiaomiCloudProtocol.BuildRequestFields(
+                "POST", "/miotspec/prop/get", dataGet, security, nonce, false, out key);
+            Check(Convert.ToBase64String(key) == signedNonce, "signed nonce matches OpenSSL vector");
+            Check(fields["data"] == "Gjcp2tvQQivbG8/E8HqKAtVic7Vl3m7eJN4PRHasMxt7d4iptv+TlHMzSNXZSGTUjOjAxzv3Ay6jv7ezliAm4GY=", "encrypted data matches OpenSSL vector");
+            Check(fields["rc4_hash__"] == "CVkoweTWZD/Kd+XP+XCkK6EaEt4QmTiBWYFEQA==", "encrypted RC4 hash matches vector");
+            Check(fields["signature"] == "lMu6C27dyYaNwTazzWVCD6poU7Y=", "final signature matches vector");
+            Check(fields["ssecurity"] == security && fields["_nonce"] == nonce, "request fields carry security and nonce");
+            string responsePlain = XiaomiCloudProtocol.DecodeResponse(key,
+                "Gjc61M3UDWLJDbbNt22WCoN6a98szz6CdssNX2WyIlwnKNuzte+TlHAzSNXZSGeF87SLyj6hWGzg6Ka/l2c+6Cvevi8ZXOq8RU6DAV1xtQFh");
+            Check(responsePlain == "{\"code\":0,\"result\":[{\"did\":\"123456789\",\"siid\":2,\"piid\":1,\"code\":0,\"value\":true}]}", "response decryption matches vector");
+            Array.Clear(key, 0, key.Length);
+
+            string dataUtf8 = "{\"params\":[{\"did\":\"synthetic-device\",\"siid\":3,\"piid\":7,\"value\":\"测试\"}]}";
+            fields = XiaomiCloudProtocol.BuildRequestFields("POST", "/miotspec/prop/set", dataUtf8, security, nonce, false, out key);
+            Check(fields["data"] == "Gjcp2tvQQivbG8/E8HqKAtVic/cugy6Dd51eHnnkdB57fYmpoO/M32o+A4vIXnfZuK2GgWC0Tn+6q6mlliAm8P1HF7HXpb2kOgk=", "UTF-8 data encryption matches vector");
+            Check(fields["rc4_hash__"] == "EURr9+bdADCjaczRl1yBHL5rMMY/jGyFetp+QA==", "UTF-8 RC4 hash matches vector");
+            Check(fields["signature"] == "LCmVl44F3JOPEtkN0kUVZDw7RcI=", "UTF-8 signature matches vector");
+            Array.Clear(key, 0, key.Length);
+
+            const string continuousSecurity = "AAAAAAAAAAAAAAAAAAAAAA==";
+            const string continuousNonce = "AAECAwQFBgcAAAAB";
+            const string continuousSigned = "/b4Dx72XRYpoTirqu2CpJq622eW/ehJiDeRavaQ6DsE=";
+            string continuousData = "{\"fetch_share\":true,\"limit\":300}";
+            fields = XiaomiCloudProtocol.BuildRequestFields("POST", "/v2/homeroom/gethome_merged", continuousData, continuousSecurity, continuousNonce, true, out key);
+            Check(Convert.ToBase64String(key) == continuousSigned, "continuous signed nonce matches Java vector");
+            Dictionary<string, string> preHash = new Dictionary<string, string>();
+            preHash["data"] = continuousData;
+            Check(XiaomiCloudProtocol.Signature("POST", "/v2/homeroom/gethome_merged", key, preHash) == "7JerD1cvGMFxpRm5cAGQTOjtdc8=", "plain rc4_hash matches vector");
+            Check(fields["data"] == "rZYErFIKp4Ng1UA/DySKJSl5PqwB/2qnBumg/O/NaaM=", "continuous cipher data matches vector");
+            Check(fields["rc4_hash__"] == "E6ZkkJKWCmM6TzYdS8sQmBSKd9zXD33mcYCU3w==", "continuous cipher hash matches vector");
+            Check(fields["signature"] == "30v3KGs80IFrZEAfDDxX0V8iySE=", "continuous signature matches vector");
+            Array.Clear(key, 0, key.Length);
+
+            string getData = "{\"owner_uid\":123,\"home_id\":[456]}";
+            fields = XiaomiCloudProtocol.BuildRequestFields("GET", "/v2/home/get_union_order", getData, continuousSecurity, continuousNonce, true, out key);
+            Check(fields["data"] == "rZYNvkgMvYNm1EVvUDeCYncuM+9O9lyjC7+4nejIb4NZ", "GET continuous data matches vector");
+            Check(fields["rc4_hash__"] == "pVCxpv5QIBhTXwB4rB/uPfMA+8wjfdR5m+rWNw==", "GET continuous hash matches vector");
+            Check(fields["signature"] == "xsaCPti4Fv73fHGqgrgoGYbZoNM=", "GET continuous signature matches vector");
+            Dictionary<string, string> getPreHash = new Dictionary<string, string>();
+            getPreHash["data"] = getData;
+            Check(XiaomiCloudProtocol.Signature("GET", "/v2/home/get_union_order", key, getPreHash) == "IQSpY95eQ/eC5bCJ80vOcjFlxF4=", "GET plain hash matches vector");
+            string getSignature = fields["signature"];
+            Array.Clear(key, 0, key.Length);
+            fields = XiaomiCloudProtocol.BuildRequestFields("POST", "/v2/home/get_union_order", getData, continuousSecurity, continuousNonce, true, out key);
+            Check(fields["signature"] != getSignature, "GET and POST signatures are distinct");
+            Array.Clear(key, 0, key.Length);
+
+            string queryPath = "/appliance/washer/log/list?limit=20&did=fixture-123&startTime=1790000000000&endTime=1790086399000";
+            fields = XiaomiCloudProtocol.BuildRequestFields("POST", queryPath, null, continuousSecurity, continuousNonce, true, out key);
+            Check(fields.Count == 4 && !fields.ContainsKey("data"), "absent data is omitted before signatures");
+            Check(fields["rc4_hash__"] == "ncxb+mgnuYhB9FMbWFDTNANvAuJt6mCAXu3h+w==", "null-data hash matches vector");
+            Check(fields["signature"] == "6Q6+MeYdyCGkRfXnceHdyX4Y9hU=", "query path signature strips query string");
+            Dictionary<string, string> bareFields = XiaomiCloudProtocol.BuildRequestFields("POST", "/appliance/washer/log/list", null, continuousSecurity, continuousNonce, true, out key);
+            Check(bareFields["signature"] == fields["signature"] && bareFields["rc4_hash__"] == fields["rc4_hash__"], "encoded path matches bare path");
+            Array.Clear(key, 0, key.Length);
+
+            bool badMethodRejected = false;
+            try { XiaomiCloudProtocol.BuildRequestFields("DELETE", "/v2/test", null, continuousSecurity, continuousNonce, true, out key); }
+            catch (ArgumentException) { badMethodRejected = true; }
+            Check(badMethodRejected, "unsupported method is rejected");
+            bool badNonceRejected = false;
+            try { XiaomiCloudProtocol.CreateNonce(0, new byte[7]); }
+            catch (ArgumentException) { badNonceRejected = true; }
+            Check(badNonceRejected, "nonce prefix length is validated");
+        }
+
+        private static string Base64Sha1Text(string text)
+        {
+            using (SHA1 sha = SHA1.Create())
+                return Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(text)));
+        }
+
+        private static string HexOfBytes(byte[] bytes)
+        {
+            StringBuilder sb = new StringBuilder(bytes.Length * 2);
+            for (int i = 0; i < bytes.Length; i++) sb.Append(bytes[i].ToString("x2"));
+            return sb.ToString();
+        }
+
+        private static void TestXiaomiQrLoginFlow()
+        {
+            const string qrUrl = "https://account.xiaomi.com/qr.png";
+            const string lpUrl = "https://account.xiaomi.com/lp?ticket=1";
+            const string loginJson = "&&&START&&&" + "{\"code\":0,\"qr\":\"https://account.xiaomi.com/qr.png\",\"lp\":\"https://account.xiaomi.com/lp?ticket=1\",\"timeout\":180}";
+            long now = 1800000000L;
+            int pollCount = 0;
+            bool stsChecked = false;
+            FakeXiaomiTransport fake = new FakeXiaomiTransport();
+            fake.Handler = delegate(XiaomiHttpRequest req)
+            {
+                if (req.Url.StartsWith("https://account.xiaomi.com/longPolling/loginUrl", StringComparison.Ordinal))
+                    return JsonHttp(200, loginJson);
+                if (req.Url == qrUrl) return ImageHttp(new byte[] { 1, 2, 3, 4 }, "image/png");
+                if (req.Url == lpUrl)
+                {
+                    pollCount++;
+                    if (pollCount == 1) return JsonHttp(200, "{\"code\":0}");
+                    return JsonHttp(200, "{\"code\":0,\"location\":\"https://sts.api.mijia.tech/sts?ticket=abc\",\"ssecurity\":\"AAECAwQFBgcICQoLDA0ODw==\",\"nonce\":123,\"userId\":123456,\"cUserId\":\"c-user\"}");
+                }
+                if (req.Url.StartsWith("https://sts.api.mijia.tech/sts", StringComparison.Ordinal))
+                {
+                    stsChecked = req.Url.Contains("clientSign=") && req.Url.Contains("_userIdNeedEncrypt=true") && req.Url.Contains("ticket=abc");
+                    XiaomiHttpResponse response = new XiaomiHttpResponse();
+                    response.StatusCode = 302;
+                    response.Cookies.Add(new KeyValuePair<string, string>("mijia_serviceToken", "service-token"));
+                    response.Cookies.Add(new KeyValuePair<string, string>("serviceToken", "fallback-token"));
+                    return response;
+                }
+                throw new InvalidOperationException("unexpected request");
+            };
+            using (XiaomiQrLogin login = new XiaomiQrLogin(fake, delegate { return now; }))
+            {
+                XiaomiQrChallenge challenge = login.Start();
+                Check(challenge.DeviceId.Length == 32 && Regex.IsMatch(challenge.DeviceId, "^[0-9a-f]{32}$"), "login creates a 32-hex device id");
+                Check(fake.Cookies.ContainsKey("account.xiaomi.com|deviceId") && fake.Cookies["account.xiaomi.com|deviceId"] == challenge.DeviceId, "device id cookie is set for account host");
+                Check(challenge.QrImageBytes.Length == 4 && challenge.QrContentType == "image/png" && challenge.ExpiresAtUnix == now + 180, "QR image and expiry are returned");
+                Check(fake.Requests.Count == 2 && fake.Requests[0].Url.StartsWith("https://account.xiaomi.com/longPolling/loginUrl", StringComparison.Ordinal), "login fetches QR endpoint then image");
+                string ua = fake.Requests[0].UserAgent ?? "";
+                Check(ua.StartsWith("PurifierControlOpen/", StringComparison.Ordinal) && !ua.Contains(challenge.DeviceId), "user agent hides raw installation device id");
+
+                XiaomiQrPollResult pending = login.PollOnce(challenge, CancellationToken.None);
+                Check(pending.State == XiaomiQrPollState.Pending && pending.Session == null, "poll returns pending before scan confirmation");
+                XiaomiQrPollResult success = login.PollOnce(challenge, CancellationToken.None);
+                Check(success.State == XiaomiQrPollState.Success && success.Session != null, "poll returns session after scan confirmation");
+                Check(stsChecked, "STS request appends clientSign and _userIdNeedEncrypt");
+                Check(success.Session.UserId == "123456" && success.Session.CUserId == "c-user" &&
+                      success.Session.Security == "AAECAwQFBgcICQoLDA0ODw==" && success.Session.ServiceToken == "service-token" &&
+                      success.Session.DeviceId == challenge.DeviceId, "session chooses mijia_serviceToken and keeps login fields");
+                Check(success.Session.ToString().IndexOf("service-token", StringComparison.Ordinal) < 0 &&
+                      success.Session.ToString().IndexOf("123456", StringComparison.Ordinal) < 0, "session ToString redacts secrets");
+                success.Session.Dispose();
+                Check(!success.Session.IsValid && success.Session.UserId.Length == 0, "disposing session clears fields");
+            }
+            bool disposedRejected = false;
+            try
+            {
+                // Re-open a session to confirm disposed login state cannot be reused.
+                using (XiaomiQrLogin login = new XiaomiQrLogin(fake, delegate { return now; }))
+                {
+                    XiaomiQrChallenge challenge = login.Start();
+                    login.Dispose();
+                    login.PollOnce(challenge, CancellationToken.None);
+                }
+            }
+            catch (ObjectDisposedException) { disposedRejected = true; }
+            Check(disposedRejected, "disposed login rejects further polling");
+
+            int fallbackPoll = 0;
+            FakeXiaomiTransport fallbackFake = new FakeXiaomiTransport();
+            fallbackFake.Handler = delegate(XiaomiHttpRequest req)
+            {
+                if (req.Url.StartsWith("https://account.xiaomi.com/longPolling/loginUrl", StringComparison.Ordinal)) return JsonHttp(200, loginJson);
+                if (req.Url == qrUrl) return ImageHttp(new byte[] { 9, 9 }, "image/png");
+                if (req.Url == lpUrl)
+                {
+                    fallbackPoll++;
+                    if (fallbackPoll == 1) return JsonHttp(200, "{\"code\":0,\"location\":\"https://sts.api.mijia.tech/sts\",\"ssecurity\":\"AAECAwQFBgcICQoLDA0ODw==\",\"nonce\":\"123\",\"userId\":\"123456\",\"cUserId\":\"c-user\"}");
+                    return JsonHttp(200, "{\"code\":0}");
+                }
+                if (req.Url.StartsWith("https://sts.api.mijia.tech/sts", StringComparison.Ordinal))
+                {
+                    XiaomiHttpResponse response = new XiaomiHttpResponse();
+                    response.StatusCode = 302;
+                    response.Cookies.Add(new KeyValuePair<string, string>("serviceToken", "fallback-token"));
+                    return response;
+                }
+                throw new InvalidOperationException("unexpected request");
+            };
+            using (XiaomiQrLogin login = new XiaomiQrLogin(fallbackFake, delegate { return now; }))
+            {
+                XiaomiQrChallenge challenge = login.Start();
+                XiaomiQrPollResult success = login.PollOnce(challenge, CancellationToken.None);
+                Check(success.State == XiaomiQrPollState.Success && success.Session.ServiceToken == "fallback-token", "serviceToken cookie is used as fallback");
+                success.Session.Dispose();
+            }
+
+            long expiryNow = 1800000000L;
+            bool polledAfterExpiry = false;
+            FakeXiaomiTransport expiryFake = new FakeXiaomiTransport();
+            expiryFake.Handler = delegate(XiaomiHttpRequest req)
+            {
+                if (req.Url.StartsWith("https://account.xiaomi.com/longPolling/loginUrl", StringComparison.Ordinal)) return JsonHttp(200, loginJson);
+                if (req.Url == qrUrl) return ImageHttp(new byte[] { 1 }, "image/png");
+                polledAfterExpiry = true;
+                return JsonHttp(200, "{\"code\":0}");
+            };
+            using (XiaomiQrLogin login = new XiaomiQrLogin(expiryFake, delegate { return expiryNow; }))
+            {
+                XiaomiQrChallenge challenge = login.Start();
+                expiryNow += 181;
+                XiaomiQrPollResult expired = login.PollOnce(challenge, CancellationToken.None);
+                Check(expired.State == XiaomiQrPollState.Expired && !polledAfterExpiry, "expired QR is not polled");
+            }
+
+            int verifyPoll = 0;
+            FakeXiaomiTransport verifyFake = new FakeXiaomiTransport();
+            verifyFake.Handler = delegate(XiaomiHttpRequest req)
+            {
+                if (req.Url.StartsWith("https://account.xiaomi.com/longPolling/loginUrl", StringComparison.Ordinal)) return JsonHttp(200, loginJson);
+                if (req.Url == qrUrl) return ImageHttp(new byte[] { 1 }, "image/png");
+                if (req.Url == lpUrl)
+                {
+                    verifyPoll++;
+                    return JsonHttp(200, verifyPoll == 1 ? "{\"code\":0,\"securityStatus\":16}" : "{\"code\":0}");
+                }
+                throw new InvalidOperationException("unexpected request");
+            };
+            bool verificationRequired = false;
+            using (XiaomiQrLogin login = new XiaomiQrLogin(verifyFake, delegate { return now; }))
+            {
+                XiaomiQrChallenge challenge = login.Start();
+                try { login.PollOnce(challenge, CancellationToken.None); }
+                catch (XiaomiCloudException ex) { verificationRequired = ex.Kind == XiaomiCloudErrorKind.VerificationRequired; }
+                CancellationTokenSource cancelled = new CancellationTokenSource();
+                cancelled.Cancel();
+                bool cancelledRejected = false;
+                try { login.PollOnce(challenge, cancelled.Token); }
+                catch (OperationCanceledException) { cancelledRejected = true; }
+                Check(cancelledRejected, "cancelled poll is rejected before network");
+            }
+            Check(verificationRequired, "securityStatus requires phone verification");
+
+            FakeXiaomiTransport unsafeQr = new FakeXiaomiTransport();
+            unsafeQr.Handler = delegate(XiaomiHttpRequest req)
+            {
+                return JsonHttp(200, "{\"code\":0,\"qr\":\"https://evil.example/qr.png\",\"lp\":\"https://account.xiaomi.com/lp\",\"timeout\":180}");
+            };
+            bool unsafeRejected = false;
+            using (XiaomiQrLogin login = new XiaomiQrLogin(unsafeQr, delegate { return now; }))
+            {
+                try { login.Start(); }
+                catch (XiaomiCloudException ex) { unsafeRejected = ex.Kind == XiaomiCloudErrorKind.Protocol; }
+            }
+            Check(unsafeRejected, "untrusted QR host is rejected");
+
+            FakeXiaomiTransport unsafeRedirect = new FakeXiaomiTransport();
+            unsafeRedirect.Handler = delegate(XiaomiHttpRequest req)
+            {
+                XiaomiHttpResponse response = new XiaomiHttpResponse();
+                response.StatusCode = 302;
+                response.Headers["Location"] = "https://account.xiaomi.com.evil.org/x";
+                return response;
+            };
+            bool redirectRejected = false;
+            using (XiaomiQrLogin login = new XiaomiQrLogin(unsafeRedirect, delegate { return now; }))
+            {
+                try { login.Start(); }
+                catch (XiaomiCloudException ex) { redirectRejected = ex.Kind == XiaomiCloudErrorKind.Protocol; }
+            }
+            Check(redirectRejected, "untrusted redirect is rejected");
+            FakeXiaomiTransport cancelledTransport = new FakeXiaomiTransport();
+            cancelledTransport.Handler = delegate(XiaomiHttpRequest req) { throw new InvalidOperationException("network should not be called"); };
+            CancellationTokenSource startCancel = new CancellationTokenSource();
+            startCancel.Cancel();
+            bool startCancelled = false;
+            using (XiaomiQrLogin login = new XiaomiQrLogin(cancelledTransport, delegate { return now; }))
+            {
+                try { login.Start(startCancel.Token); }
+                catch (OperationCanceledException) { startCancelled = true; }
+            }
+            Check(startCancelled && cancelledTransport.Requests.Count == 0, "cancelled login start rejects before network");
+
+            Check(!XiaomiCloudUrlPolicy.IsAllowed(new Uri("http://account.xiaomi.com/")) &&
+                  XiaomiCloudUrlPolicy.IsAllowed(new Uri("https://sts.api.mijia.tech/sts")) &&
+                  XiaomiCloudUrlPolicy.IsAllowed(new Uri("https://img.account.mi.com/x")) &&
+                  !XiaomiCloudUrlPolicy.IsAllowed(new Uri("https://account.xiaomi.com./x")), "HTTPS host policy is enforced");
+        }
+
+        private static void TestXiaomiCloudDirectoryFlow()
+        {
+            XiaomiCloudSession session = new XiaomiCloudSession("1001", "AAECAwQFBgcICQoLDA0ODw==", "service-token", "c-user", "0123456789abcdef0123456789abcdef");
+            int deviceListCalls = 0;
+            FakeXiaomiTransport fake = new FakeXiaomiTransport();
+            string page1 = @"{
+              ""device_info"":[
+                {""did"":""101"",""name"":""客厅净化器"",""model"":""zhimi.airpurifier.ma4"",""localip"":""192.0.2.30"",""token"":""00112233445566778899aabbccddeeff"",""isOnline"":true},
+                {""did"":""102"",""name"":""卧室净化器"",""model"":""xiaomi.airp.mb3"",""localip"":"""",""token"":"""",""isOnline"":0},
+                {""did"":""103"",""name"":""加湿器"",""model"":""zhimi.humidifier.ca4"",""localip"":""192.0.2.32"",""token"":""00112233445566778899aabbccddeeff"",""isOnline"":true},
+                {""did"":""104"",""name"":""净水器"",""model"":""xiaomi.waterpuri.lx32"",""localip"":""192.0.2.33"",""token"":""00112233445566778899aabbccddeeff"",""isOnline"":true}
+              ],""has_more"":true,""max_did"":""next-1""}";
+            string page2 = @"{
+              ""device_info"":[
+                {""did"":""101"",""name"":""重复净化器"",""model"":""zhimi.airpurifier.ma4"",""localip"":""192.0.2.30"",""token"":""00112233445566778899aabbccddeeff"",""isOnline"":true},
+                {""did"":""105"",""name"":""书房净化器"",""model"":""zhimi.airpurifier.mb3"",""localip"":""192.0.2.31"",""token"":""ffffffffffffffffffffffffffffffff"",""isOnline"":1}
+              ],""has_more"":false}";
+            fake.Handler = delegate(XiaomiHttpRequest req)
+            {
+                if (req.Url.EndsWith("/v2/homeroom/gethome_merged", StringComparison.Ordinal))
+                    return JsonHttp(200, "{\"code\":0,\"result\":{\"homelist\":[{\"id\":10,\"uid\":1001,\"name\":\"我的家\"},{\"id\":20,\"uid\":2002,\"name\":\"共享家\"}],\"share_home_list\":[{\"id\":30,\"uid\":2002,\"name\":\"共享\"}]}}");
+                if (req.Url.EndsWith("/v2/home/home_device_list", StringComparison.Ordinal))
+                {
+                    deviceListCalls++;
+                    return CloudJsonResponse(req, deviceListCalls == 1 ? page1 : page2, true);
+                }
+                throw new InvalidOperationException("unexpected request");
+            };
+            using (XiaomiCloudDirectory directory = new XiaomiCloudDirectory(fake))
+            {
+                List<XiaomiImportDevice> devices = directory.LoadPurifiers(session);
+                Check(devices.Count == 3, "directory returns only own purifier devices");
+                XiaomiImportDevice living = devices.Find(delegate(XiaomiImportDevice d) { return d.Name == "客厅净化器"; });
+                XiaomiImportDevice study = devices.Find(delegate(XiaomiImportDevice d) { return d.Name == "书房净化器"; });
+                XiaomiImportDevice bedroom = devices.Find(delegate(XiaomiImportDevice d) { return d.Name == "卧室净化器"; });
+                Check(living != null && living.IsOnline && living.HasValidConnectionInfo && living.Address == "192.0.2.30" &&
+                      living.Token == "00112233445566778899aabbccddeeff" && living.HomeName == "我的家", "valid purifier extracts localip and token");
+                Check(study != null && study.IsOnline && study.HasValidConnectionInfo, "airp family is recognized as purifier");
+                Check(bedroom != null && !bedroom.IsOnline && !bedroom.HasValidConnectionInfo, "missing ip/token stays selectable but invalid");
+                Check(devices[devices.Count - 1].Name == "卧室净化器", "offline devices sort last");
+                Check(living.ToString().IndexOf(living.Token, StringComparison.Ordinal) < 0 &&
+                      living.ToString().IndexOf(living.Address, StringComparison.Ordinal) < 0, "device ToString hides token and address");
+            }
+            Check(deviceListCalls == 2 && fake.Requests.Count == 3, "shared home is skipped and device pages are read");
+            Check(fake.Requests[0].Url == "https://core.api.mijia.tech/app/v2/homeroom/gethome_merged", "CN mijia host and path are used");
+            Check(fake.Requests[0].Headers.ContainsKey("MIOT-ENCRYPT-ALGORITHM") && fake.Requests[0].Headers["MIOT-ENCRYPT-ALGORITHM"] == "ENCRYPT-RC4" &&
+                  fake.Requests[0].Headers.ContainsKey("x-xiaomi-protocal-flag-cli"), "cloud request carries protocol headers");
+            Check(fake.Requests[0].Headers["Cookie"].Contains("userId=1001") && fake.Requests[0].Headers["Cookie"].Contains("serviceToken=service-token") &&
+                  fake.Requests[0].Headers["Cookie"].Contains("PassportDeviceId=" + session.DeviceId), "cloud request builds session cookie header");
+            Check(fake.Requests[0].UserAgent.StartsWith("PurifierControlOpen/", StringComparison.Ordinal) &&
+                  !fake.Requests[0].UserAgent.Contains(session.DeviceId), "cloud user agent hides raw device id");
+            Check(fake.Requests[0].Body.Contains("ssecurity=") && fake.Requests[0].Body.Contains("_nonce="), "cloud request sends signed form fields");
+            Dictionary<string, object> mergedPayload = DecryptedRequestData(fake.Requests[0]);
+            Check(!XiaomiJson.Bool(mergedPayload, "fetch_share", true) && !XiaomiJson.Bool(mergedPayload, "fetch_share_dev", true), "home request does not ask for shared homes or devices");
+            Dictionary<string, object> devicePayload = DecryptedRequestData(fake.Requests[1]);
+            Check(XiaomiJson.Long(devicePayload, "home_id", 0) == 10 && XiaomiJson.Long(devicePayload, "home_owner", 0) == 1001, "device list request uses own home only");
+            Check(XiaomiCloudDirectory.IsPurifierModel("zhimi.airpurifier.ma4") && XiaomiCloudDirectory.IsPurifierModel("xiaomi.airp.mb3") &&
+                  XiaomiCloudDirectory.IsPurifierModel("airp.x1") && !XiaomiCloudDirectory.IsPurifierModel("xiaomi.waterpuri.lx32") &&
+                  !XiaomiCloudDirectory.IsPurifierModel("zhimi.humidifier.ca4") && !XiaomiCloudDirectory.IsPurifierModel("roidmi.carairpuri.pro") &&
+                  !XiaomiCloudDirectory.IsPurifierModel("msj.f_washer.m2") && !XiaomiCloudDirectory.IsPurifierModel(""), "purifier model filter covers positives and exclusions");
+
+            FakeXiaomiTransport fallbackFake = new FakeXiaomiTransport();
+            fallbackFake.Handler = delegate(XiaomiHttpRequest req)
+            {
+                if (req.Url.EndsWith("/v2/homeroom/gethome_merged", StringComparison.Ordinal)) return JsonHttp(200, "{\"code\":5}");
+                if (req.Url.EndsWith("/v2/homeroom/gethome", StringComparison.Ordinal))
+                    return JsonHttp(200, "{\"code\":0,\"result\":{\"homelist\":[{\"id\":10,\"uid\":1001,\"name\":\"备用家\"}]}}");
+                if (req.Url.EndsWith("/v2/home/home_device_list", StringComparison.Ordinal))
+                    return CloudJsonResponse(req, "{\"device_info\":[{\"did\":\"201\",\"name\":\"备用净化器\",\"model\":\"zhimi.airpurifier.ma2\",\"localip\":\"192.0.2.40\",\"token\":\"0123456789abcdef0123456789abcdef\",\"isOnline\":true}],\"has_more\":false}", false);
+                throw new InvalidOperationException("unexpected request");
+            };
+            using (XiaomiCloudDirectory directory = new XiaomiCloudDirectory(fallbackFake))
+            {
+                List<XiaomiImportDevice> devices = directory.LoadPurifiers(session);
+                Check(devices.Count == 1 && devices[0].Name == "备用净化器", "gethome fallback returns devices");
+            }
+            Check(fallbackFake.Requests.Count == 3 && fallbackFake.Requests[1].Url.EndsWith("/v2/homeroom/gethome", StringComparison.Ordinal), "gethome_merged failure falls back to gethome");
+
+            bool invalidSessionRejected = false;
+            try
+            {
+                using (XiaomiCloudDirectory directory = new XiaomiCloudDirectory(new FakeXiaomiTransport()))
+                    directory.LoadPurifiers(new XiaomiCloudSession("", "", "", "", ""));
+            }
+            catch (XiaomiCloudException ex) { invalidSessionRejected = ex.Kind == XiaomiCloudErrorKind.SessionExchange; }
+            Check(invalidSessionRejected, "invalid session is rejected before cloud calls");
+            FakeXiaomiTransport cancelledDirectoryTransport = new FakeXiaomiTransport();
+            cancelledDirectoryTransport.Handler = delegate(XiaomiHttpRequest req) { throw new InvalidOperationException("network should not be called"); };
+            CancellationTokenSource loadCancel = new CancellationTokenSource();
+            loadCancel.Cancel();
+            bool loadCancelled = false;
+            using (XiaomiCloudDirectory directory = new XiaomiCloudDirectory(cancelledDirectoryTransport))
+            {
+                try { directory.LoadPurifiers(session, loadCancel.Token); }
+                catch (OperationCanceledException) { loadCancelled = true; }
+            }
+            Check(loadCancelled && cancelledDirectoryTransport.Requests.Count == 0, "cancelled device load rejects before network");
+            session.Dispose();
+            Check(!session.IsValid, "cloud session clears after import flow finishes");
+        }
+
+        private static XiaomiHttpResponse JsonHttp(int status, string json)
+        {
+            XiaomiHttpResponse response = new XiaomiHttpResponse();
+            response.StatusCode = status;
+            response.ContentType = "application/json";
+            response.Body = Encoding.UTF8.GetBytes(json ?? "");
+            return response;
+        }
+
+        private static XiaomiHttpResponse ImageHttp(byte[] bytes, string contentType)
+        {
+            XiaomiHttpResponse response = new XiaomiHttpResponse();
+            response.StatusCode = 200;
+            response.ContentType = contentType;
+            response.Body = bytes ?? new byte[0];
+            return response;
+        }
+
+        private static XiaomiHttpResponse CloudJsonResponse(XiaomiHttpRequest request, string resultJson, bool encrypted)
+        {
+            string json = "{\"code\":0,\"result\":" + resultJson + "}";
+            if (!encrypted) return JsonHttp(200, json);
+            string security = FormValue(request.Body, "ssecurity");
+            string nonce = FormValue(request.Body, "_nonce");
+            byte[] key = XiaomiCloudProtocol.SignedNonce(security, nonce);
+            try
+            {
+                byte[] cipher = XiaomiCloudProtocol.Rc4Drop1024(key, Encoding.UTF8.GetBytes(json));
+                return JsonHttp(200, Convert.ToBase64String(cipher));
+            }
+            finally { Array.Clear(key, 0, key.Length); }
+        }
+
+        private static Dictionary<string, object> DecryptedRequestData(XiaomiHttpRequest request)
+        {
+            string body = request.Body ?? "";
+            string security = FormValue(body, "ssecurity");
+            string nonce = FormValue(body, "_nonce");
+            string encrypted = FormValue(body, "data");
+            if (encrypted.Length == 0) return new Dictionary<string, object>();
+            byte[] key = XiaomiCloudProtocol.SignedNonce(security, nonce);
+            try
+            {
+                byte[] cipher = Convert.FromBase64String(encrypted);
+                byte[] plain = XiaomiCloudProtocol.Rc4Drop1024(key, cipher);
+                return XiaomiJson.ParseObject(Encoding.UTF8.GetString(plain));
+            }
+            finally { Array.Clear(key, 0, key.Length); }
+        }
+
+        private static string FormValue(string body, string name)
+        {
+            string[] parts = (body ?? "").Split('&');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                int eq = parts[i].IndexOf('=');
+                if (eq <= 0) continue;
+                if (WebUtility.UrlDecode(parts[i].Substring(0, eq)) == name)
+                    return WebUtility.UrlDecode(parts[i].Substring(eq + 1));
+            }
+            return "";
+        }
+
+        private static void TestXiaomiImportFormFlow()
+        {
+            const string token = "00112233445566778899aabbccddeeff";
+            FakeXiaomiImportService service = new FakeXiaomiImportService();
+            service.QrBytes = MakeQrPng();
+            service.Devices.Add(new XiaomiImportDevice("客厅净化器", "zhimi.airpurifier.ma4", "192.0.2.30", token, true, "我的家"));
+            service.Devices.Add(new XiaomiImportDevice("卧室净化器", "xiaomi.airp.mb3", "", "", false, "我的家"));
+            using (ManualResetEvent gate = new ManualResetEvent(false))
+            {
+                service.PollGate = gate;
+                using (XiaomiImportForm form = new XiaomiImportForm(UiCompactPalette.Light, service))
+                {
+                    form.StartPosition = FormStartPosition.Manual;
+                    form.Location = new Point(-32000, -32000);
+                    form.Show();
+                    Check(WaitUntil(delegate { return form.UiState == XiaomiImportUiState.WaitingForScan; }, 3000), "import form reaches QR waiting state");
+                    Check(form.QrHalo.Visible && form.QrPicture.Visible && form.QrPicture.Image != null, "QR image is rendered in waiting state");
+                    Check(form.QrHintLabel.Visible && form.ContentTitleLabel.Visible == false && form.DeviceList.Visible == false, "QR hint is visible without device list");
+                    Check(form.ImportActionButton.Text == "刷新二维码" && form.ImportActionButton.Enabled && form.CloseButton.DialogResult == DialogResult.Cancel, "waiting state exposes refresh and cancel actions");
+                    Check(form.AcceptButton == form.ImportActionButton && form.CancelButton == form.CloseButton, "import dialog wires default and escape buttons");
+                    gate.Set();
+                    Check(WaitUntil(delegate { return form.UiState == XiaomiImportUiState.Ready; }, 3000), "import form reaches device list state");
+                    Check(form.DeviceList.Visible && form.DeviceList.Items.Count == 2 && !form.QrHalo.Visible && form.ContentTitleLabel.Visible == false, "device list replaces QR content");
+                    Check(form.ListTitleLabel.Text.Contains("2 台") && !form.ImportActionButton.Enabled, "device list count is shown and use action waits for a choice");
+                    Check(service.LoadCalls == 1 && service.LastLoadedSession != null && !service.LastLoadedSession.IsValid, "session is disposed once devices are loaded");
+                    string itemText = form.DeviceList.Items[0].ToString();
+                    Check(itemText == "客厅净化器 · zhimi.airpurifier.ma4" && !itemText.Contains(token) && !itemText.Contains("192.0.2.30"), "device text is name and model without token or address");
+                    form.DeviceList.SelectedIndex = 1;
+                    Application.DoEvents();
+                    Check(!form.ImportActionButton.Enabled && form.StatusLabel.Text.Contains("没有返回可用"), "invalid address/token blocks device use");
+                    form.DeviceList.SelectedIndex = 0;
+                    Application.DoEvents();
+                    Check(form.ImportActionButton.Enabled && form.ImportActionButton.Text == "使用此设备" && form.StatusLabel.Text.Contains("客厅净化器"), "valid device enables use action");
+                    form.ImportActionButton.PerformClick();
+                    Application.DoEvents();
+                    Check(form.DialogResult == DialogResult.OK && form.SelectedDevice != null && form.SelectedDevice.Name == "客厅净化器", "using device returns selection");
+                    Check(form.DeviceList.Items.Count == 0, "device list cleared after selection");
+                }
+                service.PollGate = null;
+            }
+        }
+
+        private static void TestXiaomiImportFormStates()
+        {
+            const string token = "00112233445566778899aabbccddeeff";
+            FakeXiaomiImportService expired = new FakeXiaomiImportService();
+            expired.QrBytes = MakeQrPng();
+            expired.PollMode = "expired";
+            using (XiaomiImportForm form = new XiaomiImportForm(UiCompactPalette.Dark, expired))
+            {
+                form.StartPosition = FormStartPosition.Manual;
+                form.Location = new Point(-32000, -32000);
+                form.Show();
+                Check(WaitUntil(delegate { return form.UiState == XiaomiImportUiState.Expired; }, 3000), "expired poll enters expired state");
+                Check(!form.QrHalo.Visible && form.ContentTitleLabel.Text == "二维码已过期" && form.ImportActionButton.Text == "刷新二维码" && form.ImportActionButton.Enabled, "expired state explains recovery");
+                expired.PollMode = "success";
+                expired.Devices.Add(new XiaomiImportDevice("书房净化器", "zhimi.airpurifier.mb3", "192.0.2.31", token, true, "家"));
+                int starts = expired.StartCalls;
+                form.ImportActionButton.PerformClick();
+                Check(WaitUntil(delegate { return form.UiState == XiaomiImportUiState.Ready; }, 3000), "refresh after expiry restarts login");
+                Check(expired.StartCalls == starts + 1, "refresh starts a new login attempt");
+                form.Close();
+            }
+
+            FakeXiaomiImportService verification = new FakeXiaomiImportService();
+            verification.QrBytes = MakeQrPng();
+            verification.StartFailure = new XiaomiCloudException(XiaomiCloudErrorKind.VerificationRequired, "需要验证");
+            using (XiaomiImportForm form = new XiaomiImportForm(UiCompactPalette.Light, verification))
+            {
+                form.StartPosition = FormStartPosition.Manual;
+                form.Location = new Point(-32000, -32000);
+                form.Show();
+                Check(WaitUntil(delegate { return form.UiState == XiaomiImportUiState.Error; }, 3000), "verification error enters error state");
+                Check(form.ContentTitleLabel.Text.Contains("手机") && form.ImportActionButton.Text == "重试" && form.ImportActionButton.Enabled, "verification error names recovery action");
+                Check(form.ContentBodyLabel.AccessibleRole == AccessibleRole.Alert && form.StatusLabel.AccessibleRole == AccessibleRole.Alert, "error state is announced as alert");
+                verification.StartFailure = null;
+                verification.PollMode = "success";
+                verification.Devices.Add(new XiaomiImportDevice("书房净化器", "zhimi.airpurifier.mb3", "192.0.2.31", token, true, "家"));
+                form.ImportActionButton.PerformClick();
+                Check(WaitUntil(delegate { return form.UiState == XiaomiImportUiState.Ready; }, 3000), "retry reconnects after error");
+                form.Close();
+            }
+
+            FakeXiaomiImportService empty = new FakeXiaomiImportService();
+            empty.QrBytes = MakeQrPng();
+            empty.PollMode = "success";
+            using (XiaomiImportForm form = new XiaomiImportForm(UiCompactPalette.Light, empty))
+            {
+                form.StartPosition = FormStartPosition.Manual;
+                form.Location = new Point(-32000, -32000);
+                form.Show();
+                Check(WaitUntil(delegate { return form.UiState == XiaomiImportUiState.Empty; }, 3000), "empty device list enters empty state");
+                Check(form.ContentTitleLabel.Text == "未找到净化器设备" && form.ImportActionButton.Text == "重新扫码" && form.ImportActionButton.Enabled, "empty state teaches fallback action");
+                form.Close();
+            }
+
+            FakeXiaomiImportService pending = new FakeXiaomiImportService();
+            pending.QrBytes = MakeQrPng();
+            using (ManualResetEvent gate = new ManualResetEvent(false))
+            {
+                pending.PollGate = gate;
+                using (XiaomiImportForm form = new XiaomiImportForm(UiCompactPalette.Light, pending))
+                {
+                    form.StartPosition = FormStartPosition.Manual;
+                    form.Location = new Point(-32000, -32000);
+                    form.Show();
+                    Check(WaitUntil(delegate { return form.UiState == XiaomiImportUiState.WaitingForScan; }, 3000), "pending import shows QR");
+                    form.Close();
+                    Application.DoEvents();
+                    Check(form.SelectedDevice == null && pending.ResetCalls > 0, "closing pending import clears session and selection");
+                }
+            }
+        }
+
+        private static void TestWizardAppliesImportedDevice()
+        {
+            using (ConnectionWizardForm form = new ConnectionWizardForm(new ConnectionTester(), null, UiCompactPalette.Light,
+                delegate(int timeoutMs) { return new List<DiscoveryCandidate>(); }))
+            {
+                Check(form.ImportButton != null && form.ImportButton.Text == "从米家账号导入（扫码）" &&
+                      form.ImportButton.AccessibleName.Contains("米家账号") && form.ImportButton.TabIndex == 2 &&
+                      form.RescanButton.TabIndex == 1 && form.AddressBox.TabIndex == 3 && form.ConnectButton.TabIndex == 7,
+                      "wizard exposes scan import before manual fields in tab order");
+                using (XiaomiImportForm import = form.CreateImportForm())
+                {
+                    Check(import != null && import.ImportActionButton != null && import.CloseButton != null,
+                        "wizard can create the scan import dialog");
+                }
+                XiaomiImportDevice valid = new XiaomiImportDevice("客厅净化器", "zhimi.airpurifier.ma4",
+                    "192.0.2.30", "00112233445566778899aabbccddeeff", true, "我的家");
+                Check(form.ApplyImportedDevice(valid), "valid imported device is applied");
+                Check(form.AddressBox.Text == valid.Address && form.TokenBox.Text == valid.Token &&
+                      form.StatusLabel.Text.Contains("已从米家账号导入"), "import fills address and token and asks for local test");
+                Check(form.Connection == null, "import does not auto-connect or skip local test");
+                XiaomiImportDevice invalid = new XiaomiImportDevice("坏设备", "zhimi.airpurifier.ma4",
+                    "not-an-ip", "bad-token", true, "我的家");
+                Check(!form.ApplyImportedDevice(invalid) && form.AddressBox.Text == valid.Address && form.TokenBox.Text == valid.Token,
+                    "invalid import is rejected without clobbering fields");
+            }
+        }
+
+        private static bool WaitUntil(Func<bool> condition, int timeoutMs)
+        {
+            DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+            while (DateTime.UtcNow < deadline)
+            {
+                Application.DoEvents();
+                if (condition()) return true;
+                Thread.Sleep(10);
+            }
+            Application.DoEvents();
+            return condition();
+        }
+
+        private static byte[] MakeQrPng()
+        {
+            using (Bitmap bitmap = new Bitmap(96, 96))
+            using (Graphics graphics = Graphics.FromImage(bitmap))
+            {
+                graphics.Clear(Color.White);
+                using (SolidBrush brush = new SolidBrush(Color.Black))
+                {
+                    graphics.FillRectangle(brush, 10, 10, 24, 24);
+                    graphics.FillRectangle(brush, 62, 10, 24, 24);
+                    graphics.FillRectangle(brush, 10, 62, 24, 24);
+                    graphics.FillRectangle(brush, 62, 62, 24, 24);
+                    graphics.FillRectangle(brush, 38, 38, 20, 20);
+                }
+                using (MemoryStream stream = new MemoryStream())
+                {
+                    bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+                    return stream.ToArray();
+                }
+            }
+        }
+
+        private static void TestXiaomiImportEndToEndLocalFlow()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "PurifierControlOpenTests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                using (FakeDevice device = new FakeDevice("normal", 180))
+                {
+                    string token = FakeDevice.TokenHex;
+                    ConnectionTester tester = new ConnectionTester(delegate(string ip, string tok, int timeoutMs)
+                    {
+                        return new MiIoClient("127.0.0.1", tok, timeoutMs, device.Port);
+                    });
+                    string savedPath = Path.Combine(dir, "credentials.dat");
+                    CredentialStore store = new CredentialStore(savedPath);
+                    FakeXiaomiImportService importService = NewImportService(token);
+                    using (ConnectionWizardForm wizard = NewWizard(tester))
+                    {
+                        ShowOffscreen(wizard);
+                        XiaomiImportDevice chosen = SelectImportedDevice(importService, UiCompactPalette.Light);
+                        Check(chosen != null && wizard.ApplyImportedDevice(chosen), "scan selection fills wizard");
+                        wizard.RememberCheckBox.Checked = true;
+                        wizard.BeginConnectionTest();
+                        Check(WaitUntil(delegate { return wizard.Connection != null; }, 3000), "wizard local read-only test succeeds after import");
+                        if (wizard.DialogResult == DialogResult.OK && wizard.RememberConnection)
+                            store.Save(wizard.Connection);
+                        DeviceConnection saved = store.Load();
+                        Check(saved != null && saved.Address == "127.0.0.1" && saved.Token == token && saved.DeviceId == FakeDevice.DeviceId,
+                            "remembered import saves through existing DPAPI path");
+                    }
+
+                    string noSavePath = Path.Combine(dir, "no-save.dat");
+                    CredentialStore noSaveStore = new CredentialStore(noSavePath);
+                    FakeXiaomiImportService importService2 = NewImportService(token);
+                    using (ConnectionWizardForm wizard = NewWizard(tester))
+                    {
+                        ShowOffscreen(wizard);
+                        Check(wizard.ApplyImportedDevice(SelectImportedDevice(importService2, UiCompactPalette.Light)), "second import fills wizard");
+                        wizard.RememberCheckBox.Checked = false;
+                        wizard.BeginConnectionTest();
+                        Check(WaitUntil(delegate { return wizard.Connection != null; }, 3000), "local test succeeds with remember unchecked");
+                        if (wizard.DialogResult == DialogResult.OK && wizard.RememberConnection)
+                            noSaveStore.Save(wizard.Connection);
+                        Check(!File.Exists(noSavePath), "unchecked remember does not save imported connection");
+                    }
+
+                    UdpClient closed = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+                    int unusedPort = ((IPEndPoint)closed.Client.LocalEndPoint).Port;
+                    closed.Close();
+                    ConnectionTester failingTester = new ConnectionTester(delegate(string ip, string tok, int timeoutMs)
+                    {
+                        return new MiIoClient("127.0.0.1", tok, timeoutMs, unusedPort);
+                    });
+                    string failPath = Path.Combine(dir, "fail.dat");
+                    CredentialStore failStore = new CredentialStore(failPath);
+                    FakeXiaomiImportService importService3 = NewImportService(token);
+                    using (ConnectionWizardForm wizard = NewWizard(failingTester))
+                    {
+                        ShowOffscreen(wizard);
+                        Check(wizard.ApplyImportedDevice(SelectImportedDevice(importService3, UiCompactPalette.Light)), "third import fills wizard");
+                        wizard.RememberCheckBox.Checked = true;
+                        wizard.BeginConnectionTest();
+                        Check(WaitUntil(delegate { return wizard.ConnectButton.Enabled && wizard.Connection == null; }, 3000), "local test failure ends busy state");
+                        if (wizard.DialogResult == DialogResult.OK && wizard.RememberConnection && wizard.Connection != null)
+                            failStore.Save(wizard.Connection);
+                        Check(wizard.Connection == null && !File.Exists(failPath), "failed local test does not save credentials");
+                    }
+
+                    using (ConnectionWizardForm wizard = NewWizard(tester))
+                    {
+                        wizard.AddressBox.Text = "192.0.2.50";
+                        wizard.TokenBox.Text = "00112233445566778899aabbccddeeff";
+                        using (ManualResetEvent gate = new ManualResetEvent(false))
+                        {
+                            FakeXiaomiImportService pending = new FakeXiaomiImportService();
+                            pending.QrBytes = MakeQrPng();
+                            pending.PollGate = gate;
+                            using (XiaomiImportForm import = new XiaomiImportForm(UiCompactPalette.Light, pending))
+                            {
+                                ShowOffscreen(import);
+                                Check(WaitUntil(delegate { return import.UiState == XiaomiImportUiState.WaitingForScan; }, 3000), "pending import opens for cancel test");
+                                import.Close();
+                                Application.DoEvents();
+                                Check(import.SelectedDevice == null && wizard.AddressBox.Text == "192.0.2.50" &&
+                                      wizard.TokenBox.Text == "00112233445566778899aabbccddeeff",
+                                      "cancelling import leaves existing wizard fields unchanged");
+                            }
+                        }
+                    }
+                }
+            }
+            finally { try { Directory.Delete(dir, true); } catch { } }
+        }
+
+        private static FakeXiaomiImportService NewImportService(string token)
+        {
+            FakeXiaomiImportService service = new FakeXiaomiImportService();
+            service.QrBytes = MakeQrPng();
+            service.PollMode = "success";
+            service.Devices.Add(new XiaomiImportDevice("客厅净化器", "zhimi.airpurifier.ma4", "127.0.0.1", token, true, "我的家"));
+            return service;
+        }
+
+        private static ConnectionWizardForm NewWizard(ConnectionTester tester)
+        {
+            return new ConnectionWizardForm(tester, null, UiCompactPalette.Light,
+                delegate(int timeoutMs) { return new List<DiscoveryCandidate>(); });
+        }
+
+        private static void ShowOffscreen(Form form)
+        {
+            form.StartPosition = FormStartPosition.Manual;
+            form.Location = new Point(-32000, -32000);
+            form.ShowInTaskbar = false;
+            form.Show();
+            Application.DoEvents();
+        }
+
+        private static XiaomiImportDevice SelectImportedDevice(FakeXiaomiImportService service, UiCompactPalette palette)
+        {
+            using (XiaomiImportForm import = new XiaomiImportForm(palette, service))
+            {
+                ShowOffscreen(import);
+                Check(WaitUntil(delegate { return import.UiState == XiaomiImportUiState.Ready; }, 3000), "import dialog becomes ready for end-to-end flow");
+                import.DeviceList.SelectedIndex = 0;
+                Application.DoEvents();
+                import.ImportActionButton.PerformClick();
+                Application.DoEvents();
+                return import.SelectedDevice;
+            }
+        }
+
         private static void TestCredentialStoreProtectsConnection()
         {
             string dir = Path.Combine(Path.GetTempPath(), "PurifierControlOpenTests-" + Guid.NewGuid().ToString("N"));
@@ -1920,10 +2687,11 @@ namespace MiPurifierNext.Tests
             using (ConnectionWizardForm form = new ConnectionWizardForm(new ConnectionTester(), "已保存的连接信息无法读取，请重新录入设备令牌。"))
             {
                 Check(form.DeviceList.TabIndex == 0 && form.RescanButton.TabIndex == 1 &&
-                      form.AddressBox.TabIndex == 2 && form.TokenHelpButton.TabIndex == 3 &&
-                      form.TokenBox.TabIndex == 4 && form.RememberCheckBox.TabIndex == 5 &&
-                      form.ConnectButton.TabIndex == 6 && form.LaterButton.TabIndex == 7,
-                      "wizard tab order follows discovery, field, help, remember and action order");
+                      form.ImportButton.TabIndex == 2 && form.AddressBox.TabIndex == 3 &&
+                      form.TokenHelpButton.TabIndex == 4 && form.TokenBox.TabIndex == 5 &&
+                      form.RememberCheckBox.TabIndex == 6 && form.ConnectButton.TabIndex == 7 &&
+                      form.LaterButton.TabIndex == 8,
+                      "wizard tab order follows discovery, import, field, help, remember and action order");
                 Check(form.TokenHelpButton.AccessibleName.Contains("获取设备地址") &&
                       form.TokenHelpButton.Text.Contains("如何获取"),
                       "wizard exposes a token and address help entry");
@@ -3691,6 +4459,83 @@ namespace MiPurifierNext.Tests
                 if (ctl != null) ctl.StopSilent();
                 try { Directory.Delete(dir, true); } catch { }
             }
+        }
+
+        private sealed class FakeXiaomiImportService : IXiaomiImportService
+        {
+            public int StartCalls;
+            public int PollCalls;
+            public int LoadCalls;
+            public int ResetCalls;
+            public ManualResetEvent PollGate;
+            public string PollMode = "success";
+            public XiaomiCloudException StartFailure;
+            public XiaomiCloudException PollFailure;
+            public byte[] QrBytes = new byte[] { 1, 2, 3 };
+            public readonly List<XiaomiImportDevice> Devices = new List<XiaomiImportDevice>();
+            public XiaomiCloudSession LastLoadedSession;
+
+            public XiaomiQrChallenge Start(CancellationToken cancellationToken)
+            {
+                if (cancellationToken.IsCancellationRequested) throw new OperationCanceledException(cancellationToken);
+                StartCalls++;
+                if (StartFailure != null) throw StartFailure;
+                return new XiaomiQrChallenge("0123456789abcdef0123456789abcdef", QrBytes, "image/png",
+                    (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds + 180,
+                    "https://account.xiaomi.com/lp");
+            }
+
+            public XiaomiQrPollResult PollOnce(XiaomiQrChallenge challenge, CancellationToken cancellationToken)
+            {
+                PollCalls++;
+                if (PollGate != null)
+                {
+                    while (!PollGate.WaitOne(10))
+                    {
+                        if (cancellationToken.IsCancellationRequested) throw new OperationCanceledException(cancellationToken);
+                    }
+                }
+                if (cancellationToken.IsCancellationRequested) throw new OperationCanceledException(cancellationToken);
+                if (PollFailure != null) throw PollFailure;
+                if (PollMode == "expired") return XiaomiQrPollResult.Expired();
+                if (PollMode == "pending") return XiaomiQrPollResult.Pending();
+                return XiaomiQrPollResult.Success(new XiaomiCloudSession("123456", "AAECAwQFBgcICQoLDA0ODw==", "service-token", "c-user", challenge.DeviceId));
+            }
+
+            public List<XiaomiImportDevice> LoadPurifiers(XiaomiCloudSession session, CancellationToken cancellationToken)
+            {
+                if (cancellationToken.IsCancellationRequested) throw new OperationCanceledException(cancellationToken);
+                LoadCalls++;
+                LastLoadedSession = session;
+                List<XiaomiImportDevice> copy = new List<XiaomiImportDevice>();
+                for (int i = 0; i < Devices.Count; i++) copy.Add(Devices[i]);
+                return copy;
+            }
+
+            public void Reset() { ResetCalls++; }
+            public void Dispose() { }
+        }
+
+        private sealed class FakeXiaomiTransport : IXiaomiHttpTransport
+        {
+            public readonly List<XiaomiHttpRequest> Requests = new List<XiaomiHttpRequest>();
+            public readonly Dictionary<string, string> Cookies = new Dictionary<string, string>(StringComparer.Ordinal);
+            public Func<XiaomiHttpRequest, XiaomiHttpResponse> Handler;
+
+            public XiaomiHttpResponse Send(XiaomiHttpRequest request, CancellationToken cancellationToken)
+            {
+                if (cancellationToken.IsCancellationRequested) throw new OperationCanceledException(cancellationToken);
+                Requests.Add(request);
+                if (Handler == null) throw new InvalidOperationException("test handler missing");
+                return Handler(request);
+            }
+
+            public void SetCookie(string host, string name, string value)
+            {
+                Cookies[host + "|" + name] = value;
+            }
+
+            public void Dispose() { }
         }
 
         private sealed class FakeDevice : IDisposable

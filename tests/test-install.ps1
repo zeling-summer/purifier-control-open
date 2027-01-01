@@ -36,7 +36,7 @@ function New-StagedRelease([string]$exeText) {
     $sourceDocs = Join-Path $source 'docs'
     $sourceImages = Join-Path $source 'docs\images'
     New-Item -ItemType Directory -Path $sourceImages -Force | Out-Null
-    foreach ($doc in @('connection-guide.md', 'getting-token.md', 'privacy.md', 'quick-start.md', 'supported-devices.md', 'troubleshooting.md')) {
+    foreach ($doc in @('connection-guide.md', 'getting-token.md', 'privacy.md', 'quick-start.md', 'supported-devices.md', 'troubleshooting.md', 'THIRD_PARTY_NOTICES.md')) {
         Copy-Item -LiteralPath (Join-Path $root ('docs\' + $doc)) -Destination (Join-Path $sourceDocs $doc) -Force
     }
     Copy-Item -Path (Join-Path $root 'docs\images\*.png') -Destination $sourceImages -Force
@@ -101,7 +101,7 @@ try {
     if (-not (Test-Path -LiteralPath $installedExe -PathType Leaf)) { throw 'installed exe missing' }
     if ((Get-Content -Raw -LiteralPath $installedExe) -ne 'release-one') { throw 'installed exe content mismatch' }
     if (-not (Test-Path -LiteralPath (Join-Path $installRoot 'uninstall.ps1') -PathType Leaf)) { throw 'installed uninstaller missing' }
-    foreach ($doc in @('docs\getting-token.md', 'docs\connection-guide.md', 'docs\images\connection-guide.png')) {
+    foreach ($doc in @('docs\getting-token.md', 'docs\connection-guide.md', 'docs\THIRD_PARTY_NOTICES.md', 'docs\images\connection-guide.png', 'docs\images\xiaomi-import-qr.png', 'docs\images\xiaomi-import-devices.png')) {
         if (-not (Test-Path -LiteralPath (Join-Path $installRoot $doc) -PathType Leaf)) { throw "installed docs missing: $doc" }
     }
     $shortcutName = '净控.lnk'

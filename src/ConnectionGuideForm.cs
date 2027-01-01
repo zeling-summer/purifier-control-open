@@ -50,7 +50,7 @@ namespace MiPurifierNext
             int left = 32;
             int width = 556;
             Controls.Add(NewLabel("连接帮助", left, 18, width, 32, UiTheme.Font(21f, FontStyle.Bold), _palette.Text));
-            Controls.Add(NewLabel("无法自动发现、没有设备令牌或首次连接时，按下面步骤完成。", left, 52, width, 28,
+            Controls.Add(NewLabel("无法自动发现或没有令牌时，先扫码导入，或按下面步骤手动连接。", left, 52, width, 28,
                 UiTheme.Font(11.5f, FontStyle.Regular), _palette.Muted));
 
             StepsPanel = new FlowLayoutPanel();
@@ -66,17 +66,17 @@ namespace MiPurifierNext
             Controls.Add(StepsPanel);
 
             int contentWidth = 548;
-            AddStep(1, "确认同一局域网",
-                "电脑与净化器连接同一个 Wi-Fi/局域网，设备在线；Windows 防火墙允许 UDP 54321。",
+            AddStep(1, "优先：从米家账号扫码导入",
+                "在连接向导点“从米家账号导入（扫码）”，用中国大陆米家 App 扫码并选择净化器。程序会回填地址和令牌，仍需点击“测试并连接”；不保存账号会话，也不提供云端控制。",
                 contentWidth);
-            AddStep(2, "找到 IPv4 地址",
-                "向导已发现设备就直接点选。否则在米家 App 的设备页查看“设备网络/网络信息”，或登录路由器查看联机设备。手动填到“设备地址”。",
+            AddStep(2, "确认同一局域网并找到 IPv4",
+                "电脑与净化器连接同一个 Wi-Fi/局域网，设备在线；Windows 防火墙允许 UDP 54321。向导已发现就直接点选；否则在米家 App 的设备页查看“设备网络/网络信息”，或登录路由器查看联机设备。",
                 contentWidth);
             AddStep(3, "准备 32 位设备令牌",
-                "令牌是 32 个十六进制字符，不是小米账号密码或验证码。已有令牌就直接粘贴；没有时可自行选择第三方工具（如 Xiaomi Cloud Tokens Extractor）。第三方工具不是小米官方产品，可能失效，只从其官方 GitHub Releases 下载，详细步骤见 docs/getting-token.md。下方“打开官方下载页”只会用浏览器打开该页面，不会自动下载或运行它；不要向任何人发送密码、验证码或令牌。",
+                "手动连接时，令牌是 32 个十六进制字符，不是小米账号密码或验证码。已有令牌可直接粘贴，也可先试内置扫码导入。仍无法获取时，可自行选择第三方工具（如 Xiaomi Cloud Tokens Extractor）；第三方工具不是小米官方产品，可能失效，只从其官方 GitHub Releases 下载，详细步骤见 docs/getting-token.md。下方“打开官方下载页”只会用浏览器打开页面，不会自动下载或运行它。",
                 contentWidth);
             AddStep(4, "测试并排查",
-                "填写地址和令牌，选择是否在本机记住连接，再点“测试并连接”。测试只发送只读查询。失败时先核对地址和令牌是否对应同一台设备，检查设备是否在线及 UDP 54321 是否放行；未知型号仍可连接，但会标记为“未验证”。不要公开令牌或原始 IP，完整说明见 docs/connection-guide.md。",
+                "填写地址和令牌，选择是否在本机记住连接，再点“测试并连接”。测试只发送只读查询；扫码导入只负责回填，不会跳过这次本地测试。失败时核对地址、令牌与 UDP 54321，不要公开令牌或原始 IP，完整说明见 docs/connection-guide.md。",
                 contentWidth);
 
             UiPillButton downloadButton = new UiPillButton();

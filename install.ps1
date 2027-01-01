@@ -83,7 +83,7 @@ $sourceDocs = Join-Path $sourceDir 'docs'
 if (Test-Path -LiteralPath $sourceDocs -PathType Container) {
     $targetDocs = Join-Path $installFull 'docs'
     New-Item -ItemType Directory -Path $targetDocs -Force | Out-Null
-    foreach ($doc in @('connection-guide.md', 'getting-token.md', 'privacy.md', 'quick-start.md', 'supported-devices.md', 'troubleshooting.md')) {
+    foreach ($doc in @('connection-guide.md', 'getting-token.md', 'privacy.md', 'quick-start.md', 'supported-devices.md', 'troubleshooting.md', 'THIRD_PARTY_NOTICES.md')) {
         $source = Join-Path $sourceDocs $doc
         if (Test-Path -LiteralPath $source -PathType Leaf) {
             Copy-Item -LiteralPath $source -Destination (Join-Path $targetDocs $doc) -Force
@@ -93,7 +93,7 @@ if (Test-Path -LiteralPath $sourceDocs -PathType Container) {
     if (Test-Path -LiteralPath $sourceImages -PathType Container) {
         $targetImages = Join-Path $targetDocs 'images'
         New-Item -ItemType Directory -Path $targetImages -Force | Out-Null
-        foreach ($image in @('main-window.png', 'connection-wizard.png', 'connection-wizard-error.png', 'connection-guide.png', 'settings-connection.png', 'settings-advanced.png')) {
+        foreach ($image in @('main-window.png', 'connection-wizard.png', 'connection-wizard-error.png', 'connection-guide.png', 'xiaomi-import-qr.png', 'xiaomi-import-devices.png', 'settings-connection.png', 'settings-advanced.png')) {
             $source = Join-Path $sourceImages $image
             if (Test-Path -LiteralPath $source -PathType Leaf) {
                 Copy-Item -LiteralPath $source -Destination (Join-Path $targetImages $image) -Force
