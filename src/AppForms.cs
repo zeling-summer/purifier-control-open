@@ -532,19 +532,18 @@ namespace MiPurifierNext
         }
         private void ShowSettings(int initialTab)
         {
-            CloseAllPopups();
+            CloseTrayMenu();
+            CloseDetailsPopup();
+            if (_form == null || _form.IsDisposed || !_form.Visible) ShowMain();
+            if (_form == null || _form.IsDisposed) return;
             ApplyCurrentUiTheme();
-            _dialogOpen = true;
-            try
-            {
-                using (SettingsForm dlg = new SettingsForm(_cfg, _ctl, _credentials, initialTab))
-                {
-                    dlg.PlaceBottomRight();
-                    dlg.Shown += delegate { dlg.PlaceBottomRight(); };
-                    dlg.ShowDialog();
-                }
-            }
-            finally { _dialogOpen = false; }
+            SettingsForm dlg = new SettingsForm(_cfg, _ctl, _credentials, initialTab);
+            dlg.EmbeddedHost = true;
+            dlg.CloseButton.DialogResult = DialogResult.None;
+            dlg.DialogOpened = delegate { if (_form != null && !_form.IsDisposed) _form.EnterModalState(); };
+            dlg.DialogClosed = delegate { if (_form != null && !_form.IsDisposed) _form.LeaveModalState(); };
+            dlg.CloseRequested = delegate { if (_form != null && !_form.IsDisposed) _form.ShowControlView(); };
+            _form.ShowSettingsView(dlg);
             Refresh();
         }
         private void ShowDetails()

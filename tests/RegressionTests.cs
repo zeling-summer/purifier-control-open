@@ -502,12 +502,12 @@ namespace MiPurifierNext.Tests
             Check(state.BottomLine == "PM2.5 18 优 · 24.6°C · 45% · 滤芯 82%（119天）", "compact bottom line appends filter remaining days in parentheses");
             Check(state.FilterText == "滤芯 82%（119天）", "compact filter text keeps remaining days for the tooltip");
             s.LastStatus["f1_hour"] = null;
-            Check(state.Mode == UiPurifierMode.Auto && state.Level == 9, "compact state maps mode and level");
+            Check(state.Mode == UiPurifierMode.Auto && state.Level == 0, "compact state hides the level in automatic mode");
             Check(state.ControlsEnabled && state.PowerEnabled && !state.Dimmed, "compact state enables controls when online and on");
             Check(state.LevelText == "自动", "compact state labels device auto mode on the slider");
             s.LastStatus["mode"] = "silent";
             state = UiCompactState.Build(s, now);
-            Check(state.LevelText == "静音" && state.Level == 9, "compact state labels sleep mode as 静音 while keeping the synced level");
+            Check(state.LevelText == "静音" && state.Level == 0, "compact state labels sleep mode as 静音 without a stale level");
             s.LastStatus["mode"] = "favorite";
             state = UiCompactState.Build(s, now);
             Check(state.LevelText == null && state.Level == 9, "compact state shows the numeric level in favourite mode");
@@ -541,13 +541,13 @@ namespace MiPurifierNext.Tests
             s.IsPaused = true;
             s.HoldUntil = now.AddMinutes(25);
             state = UiCompactState.Build(s, now);
-            Check(state.ControlText == "已暂停" && state.ControlDetail == "剩余 25 分钟后恢复", "compact state exposes pause state and automatic resume");
+            Check(state.ControlText == "已暂停" && state.ControlDetail == "25 分钟后恢复", "compact state exposes pause state and automatic resume");
             s.IsPaused = false;
             s.HoldUntil = DateTime.MinValue;
             s.IsBoosting = true;
             s.BoostUntil = now.AddMinutes(10);
             state = UiCompactState.Build(s, now);
-            Check(state.ControlText == "强风助推中" && state.ControlDetail == "剩余 10 分钟后结束", "compact state exposes boost state and automatic end");
+            Check(state.ControlText == "强风助推中" && state.ControlDetail == "10 分钟后结束", "compact state exposes boost state and automatic end");
             s.IsBoosting = false;
             s.BoostUntil = DateTime.MinValue;
             s.GameActive = true;
@@ -627,7 +627,7 @@ namespace MiPurifierNext.Tests
 
         private static void TestUiCompactFormShell()
         {
-            Check(UiCompactForm.LogicalWidth == 300 && UiCompactForm.LogicalHeight == 300,
+            Check(UiCompactForm.LogicalWidth == 300 && UiCompactForm.LogicalHeight == 310,
                 "compact form logical size");
             using (UiCompactForm form = new UiCompactForm())
             {
@@ -642,18 +642,20 @@ namespace MiPurifierNext.Tests
                 form.UpdateState(state);
                 Check(form.FavoriteButton.Selected && !form.SleepButton.Selected && !form.AutoButton.Selected, "compact form binds mode selection");
                 Check(form.SleepButton.Text == "睡眠" && form.FavoriteButton.Text == "最爱" && form.AutoButton.Text == "自动", "compact mode buttons have visible Chinese labels");
-                Check(form.PowerButton.Text == "关电源" && form.PowerButton.AccessibleName == "关闭净化器电源", "compact power action has visible and accessible text");
+                Check(string.IsNullOrEmpty(form.PowerButton.Text) && form.PowerButton.AccessibleName == "关闭净化器电源", "compact power action shows an icon with accessible text");
                 Check(form.LevelSlider.Value == 11 && form.LevelSlider.Enabled && form.LevelSlider.Dimmed && form.LevelSlider.ValueVisible, "compact form dims the slider in auto control but keeps it adjustable");
+                Check(form.SleepButton.Dimmed && form.FavoriteButton.Dimmed && form.AutoButton.Dimmed, "compact form dims mode buttons in auto control");
                 state.ManualOverride = true; state.ManualText = "恢复自动"; state.ControlText = "手动控制中"; state.ControlDetail = "自动温控已暂停";
                 form.UpdateState(state);
                 Check(form.LevelSlider.Value == 11 && form.LevelSlider.Enabled && !form.LevelSlider.Dimmed, "compact form lights the slider after switching to manual control");
+                Check(!form.SleepButton.Dimmed && !form.FavoriteButton.Dimmed && !form.AutoButton.Dimmed, "compact form lights mode buttons after switching to manual control");
                 Check(form.SleepButton.Enabled && form.FavoriteButton.Enabled && form.AutoButton.Enabled, "compact form enables mode buttons when online");
                 Check(form.ManualButton.Text == "恢复自动" && form.ManualButton.AccessibleName == "恢复自动温控", "compact form exposes manual restore action");
                 Check(form.View == UiCompactView.Control, "compact form starts in control view");
                 form.LayoutControls();
                 Check(form.LevelSlider.Left == 44 && form.LevelSlider.Width == 194, "compact slider sits between the level label and readout");
-                Check(form.LevelSlider.Top == 202 && form.LevelSlider.Height == 26, "compact slider sits below the mode row");
-                Check(form.SleepButton.Left == 12 && form.SleepButton.Top == 168 && form.FavoriteButton.Left == 104 && form.AutoButton.Left == 196, "compact mode buttons align in a three-column row");
+                Check(form.LevelSlider.Top == 199 && form.LevelSlider.Height == 26, "compact slider sits below the mode row");
+                Check(form.SleepButton.Left == 12 && form.SleepButton.Top == 165 && form.FavoriteButton.Left == 104 && form.AutoButton.Left == 196, "compact mode buttons align in a three-column row");
                 Check(form.PowerButton.Top == 10 && form.PowerButton.Right <= 300, "compact power action fits in the header");
                 Check(form.GamesButton.Text == "游戏规则" && form.GamesButton.AccessibleName == "游戏规则", "compact game entry has visible and accessible text");
                 Check(form.SettingsButton.Text == "连接与设置" && form.SettingsButton.AccessibleName == "连接与设置", "compact settings entry has visible and accessible text");
@@ -668,9 +670,24 @@ namespace MiPurifierNext.Tests
                 offState.StatusText = "离线 · 重连";
                 form.UpdateState(offState);
                 Check(!form.SleepButton.Enabled && !form.FavoriteButton.Enabled && !form.AutoButton.Enabled && !form.LevelSlider.Enabled, "compact form disables device controls offline");
-                Check(form.PowerButton.Text == "电源" && !form.PowerButton.Enabled, "compact form disables power action when status is unknown");
+                Check(string.IsNullOrEmpty(form.PowerButton.Text) && !form.PowerButton.Enabled, "compact form disables power action when status is unknown");
                 form.UpdateState(state);
 
+                state.FilterValue = "82%"; state.FilterDays = 119;
+                form.UpdateState(state);
+                FieldInfo filterField = typeof(UiCompactForm).GetField("_filterHotspot", BindingFlags.Instance | BindingFlags.NonPublic);
+                Label filterLabel = filterField == null ? null : filterField.GetValue(form) as Label;
+                Check(filterLabel != null && filterLabel.Text == "82% 119天", "compact filter cell shows remaining days");
+
+                using (Form settingsHost = new Form())
+                {
+                    form.ShowSettingsView(settingsHost);
+                    Check(form.View == UiCompactView.Settings && settingsHost.Parent == form && !settingsHost.TopLevel, "settings view opens inside the compact window");
+                    form.ShowControlView();
+                    Check(form.View == UiCompactView.Control, "settings view returns to the control view in place");
+                }
+
+                form.UpdateState(state);
                 form.ShowGameListView();
                 Check(form.IsGameListView && form.View == UiCompactView.GameList, "compact form switches to game list in place");
                 Check(form.ClientSize.Height == UiCompactForm.LogicalHeight, "game list keeps the main window height");

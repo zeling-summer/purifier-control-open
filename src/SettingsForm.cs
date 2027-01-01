@@ -29,6 +29,13 @@ namespace MiPurifierNext
         private bool _checkingUpdate;
         private bool _loadingAdvanced;
         private int _activeTab;
+        internal Action DialogOpened;
+        internal Action DialogClosed;
+        internal Action CloseRequested;
+        internal bool EmbeddedHost;
+
+        private void BeginModal() { if (DialogOpened != null) DialogOpened(); }
+        private void EndModal() { if (DialogClosed != null) DialogClosed(); }
 
         internal Button ConnectionTabButton { get; private set; }
         internal Button AdvancedTabButton { get; private set; }
@@ -127,6 +134,7 @@ namespace MiPurifierNext
             CloseButton = NewSecondaryButton("关闭", 200, 252, 84, 32);
             CloseButton.AccessibleName = "关闭设置";
             CloseButton.DialogResult = DialogResult.Cancel;
+            CloseButton.Click += delegate { if (CloseRequested != null) CloseRequested(); };
             Controls.Add(CloseButton);
 
             CheckUpdateButton = NewSecondaryButton("检查更新", 12, 252, 84, 32);
@@ -374,16 +382,21 @@ namespace MiPurifierNext
 
         private void EditCurve()
         {
-            Hide();
+            BeginModal();
             try
             {
-                using (CustomCurveForm dlg = new CustomCurveForm(_curvePoints, _palette))
+                if (!EmbeddedHost) Hide();
+                try
                 {
-                    if (dlg.ShowDialog() == DialogResult.OK && dlg.Points != null)
-                        ApplyCurvePoints(dlg.Points);
+                    using (CustomCurveForm dlg = new CustomCurveForm(_curvePoints, _palette))
+                    {
+                        if (dlg.ShowDialog() == DialogResult.OK && dlg.Points != null)
+                            ApplyCurvePoints(dlg.Points);
+                    }
                 }
+                finally { if (!EmbeddedHost) Show(); }
             }
-            finally { Show(); }
+            finally { EndModal(); }
         }
         internal bool SaveAdvancedSettings()
         {
@@ -461,14 +474,19 @@ namespace MiPurifierNext
         {
             if (_ctl.Connection == null) return;
             bool answer;
-            Hide();
+            BeginModal();
             try
             {
-                answer = UiMessageBox.Confirm(
-                    "解除绑定会删除本机保存的设备地址和令牌。\n米家 App 中的设备不会被移除。\n\n确定解除绑定吗？",
-                    "解除绑定确认", false, true);
+                if (!EmbeddedHost) Hide();
+                try
+                {
+                    answer = UiMessageBox.Confirm(
+                        "解除绑定会删除本机保存的设备地址和令牌。\n米家 App 中的设备不会被移除。\n\n确定解除绑定吗？",
+                        "解除绑定确认", false, true);
+                }
+                finally { if (!EmbeddedHost) Show(); }
             }
-            finally { Show(); }
+            finally { EndModal(); }
             if (!answer) return;
             try { DetachConnection(); }
             catch { SetConnectionStatus("无法删除本机连接数据。请检查用户数据目录权限后重试。", _palette.Error); }
@@ -476,17 +494,22 @@ namespace MiPurifierNext
 
         private void ChangeDevice()
         {
-            Hide();
+            BeginModal();
             try
             {
-                using (ConnectionWizardForm wizard = new ConnectionWizardForm(_tester, null))
+                if (!EmbeddedHost) Hide();
+                try
                 {
-                    if (wizard.ShowDialog() != DialogResult.OK || wizard.Connection == null) return;
-                    try { BindConnection(wizard.Connection, wizard.RememberConnection); }
-                    catch { SetConnectionStatus("无法保存新连接。当前绑定没有被替换。", _palette.Error); }
+                    using (ConnectionWizardForm wizard = new ConnectionWizardForm(_tester, null))
+                    {
+                        if (wizard.ShowDialog() != DialogResult.OK || wizard.Connection == null) return;
+                        try { BindConnection(wizard.Connection, wizard.RememberConnection); }
+                        catch { SetConnectionStatus("无法保存新连接。当前绑定没有被替换。", _palette.Error); }
+                    }
                 }
+                finally { if (!EmbeddedHost) Show(); }
             }
-            finally { Show(); }
+            finally { EndModal(); }
         }
 
         private void BeginCheckForUpdates()
@@ -519,18 +542,28 @@ namespace MiPurifierNext
             if (IsDisposed || info == null) return;
             if (!info.Ok)
             {
-                UiMessageBox.Info("检查更新失败，请检查网络连接后再试。", "检查更新");
+                BeginModal();
+                try { UiMessageBox.Info("检查更新失败，请检查网络连接后再试。", "检查更新"); }
+                finally { EndModal(); }
                 return;
             }
             if (info.UpdateAvailable)
             {
-                bool open = UiMessageBox.Confirm(
-                    "发现新版本 v" + info.LatestVersion + "（当前 v" + Program.Version + "）。\n是否打开 GitHub 发布页下载？",
-                    "检查更新", true, false);
+                bool open;
+                BeginModal();
+                try
+                {
+                    open = UiMessageBox.Confirm(
+                        "发现新版本 v" + info.LatestVersion + "（当前 v" + Program.Version + "）。\n是否打开 GitHub 发布页下载？",
+                        "检查更新", true, false);
+                }
+                finally { EndModal(); }
                 if (open) { try { UiNative.OpenExternalUrl(info.ReleaseUrl); } catch { } }
                 return;
             }
-            UiMessageBox.Info("当前已是最新版本（v" + Program.Version + "）。", "检查更新");
+            BeginModal();
+            try { UiMessageBox.Info("当前已是最新版本（v" + Program.Version + "）。", "检查更新"); }
+            finally { EndModal(); }
         }
 
         private void BeginTestConnection()

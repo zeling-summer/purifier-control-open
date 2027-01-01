@@ -17,7 +17,8 @@ namespace MiPurifierNext.Ui
         GameList = 1,
         AddGame = 2,
         EditGame = 3,
-        PickProcess = 4
+        PickProcess = 4,
+        Settings = 5
     }
 
     public sealed class UiCompactPalette
@@ -277,7 +278,7 @@ namespace MiPurifierNext.Ui
             state.ManualPending = v.ManualPending;
             state.ReconnectClickable = !v.Online || !connectionConfigured;
             state.Mode = dataUsable ? v.PurifierMode : UiPurifierMode.Unknown;
-            state.Level = dataUsable && v.FavoriteLevel >= 0 ? v.FavoriteLevel : 0;
+            state.Level = dataUsable && v.PurifierMode == UiPurifierMode.Favorite && v.FavoriteLevel >= 0 ? v.FavoriteLevel : 0;
             state.LevelText = !dataUsable ? null :
                                (v.PurifierMode == UiPurifierMode.Sleep ? "静音" :
                                (v.PurifierMode == UiPurifierMode.Auto ? "自动" : null));
@@ -291,8 +292,8 @@ namespace MiPurifierNext.Ui
             state.ControlText = string.IsNullOrEmpty(v.ControlText) ? "等待设备状态" : v.ControlText;
             state.ControlDetail = string.IsNullOrEmpty(v.ControlDetailText) ? "" : v.ControlDetailText;
             state.ManualText = v.ManualOverride ? (v.ManualPending ? "恢复中…" : "恢复自动") : "";
-            if (connectionConfigured && s.IsPaused && !string.IsNullOrEmpty(state.ControlDetail)) state.ControlDetail += "后恢复";
-            else if (connectionConfigured && s.IsBoosting && !string.IsNullOrEmpty(state.ControlDetail)) state.ControlDetail += "后结束";
+            if (connectionConfigured && s.IsPaused && !string.IsNullOrEmpty(state.ControlDetail)) state.ControlDetail = state.ControlDetail.Replace("剩余 ", "") + "后恢复";
+            else if (connectionConfigured && s.IsBoosting && !string.IsNullOrEmpty(state.ControlDetail)) state.ControlDetail = state.ControlDetail.Replace("剩余 ", "") + "后结束";
 
             if (!connectionConfigured)
             {
@@ -656,7 +657,7 @@ namespace MiPurifierNext.Ui
                     g.FillEllipse(dot, thumbX - d / 2f, cy - d / 2f, d, d);
                 return;
             }
-            Color fill = Dimmed ? UiCompactDraw.Blend(accent, _palette.Background, 150) : accent;
+            Color fill = Dimmed ? UiCompactDraw.Blend(_palette.Muted, _palette.Background, 130) : accent;
             if (thumbX - track.Left > 0.5f)
                 UiDraw.FillRound(g, fill, new RectangleF(track.Left, track.Y, thumbX - track.Left, track.Height), radius);
             float thumbR = (_hover || _dragging) ? 6.2f * s : 5.6f * s;
@@ -680,6 +681,7 @@ namespace MiPurifierNext.Ui
         private bool _selected;
         private bool _hover;
         private bool _pressed;
+        private bool _dimmed;
         private UiCompactPalette _palette = UiCompactPalette.Light;
 
         public UiPurifierMode Mode { get; private set; }
@@ -689,6 +691,12 @@ namespace MiPurifierNext.Ui
         {
             get { return _selected; }
             set { if (_selected != value) { _selected = value; Invalidate(); } }
+        }
+
+        public bool Dimmed
+        {
+            get { return _dimmed; }
+            set { if (_dimmed != value) { _dimmed = value; Invalidate(); } }
         }
 
         public CompactModeButton(UiPurifierMode mode)
@@ -727,6 +735,7 @@ namespace MiPurifierNext.Ui
             g.Clear(_palette.Background);
             UiDraw.Configure(g);
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            bool live = Enabled && !_dimmed;
             Color fill = SelectedFillColor.IsEmpty ? _palette.AccentFill : SelectedFillColor;
             RectangleF capsule = new RectangleF(12f * s - Left, 0f, 276f * s, Height);
             using (GraphicsPath clip = UiDraw.RoundRect(capsule, Height / 2f))
@@ -737,10 +746,10 @@ namespace MiPurifierNext.Ui
                     g.FillRectangle(track, capsule);
                 if (Selected)
                 {
-                    Color pillColor = Enabled ? fill : UiCompactDraw.Blend(fill, _palette.BackgroundSub, 80);
+                    Color pillColor = live ? fill : UiCompactDraw.Blend(fill, _palette.BackgroundSub, 80);
                     UiDraw.FillRound(g, pillColor, new RectangleF(2f * s, 2f * s, Width - 4f * s, Height - 4f * s), (Height - 4f * s) / 2f);
                 }
-                else if (Enabled && (_hover || _pressed))
+                else if (live && (_hover || _pressed))
                 {
                     using (SolidBrush b = new SolidBrush(UiCompactDraw.Blend(_palette.Text, _palette.BackgroundSub, _pressed ? 24 : 12)))
                         g.FillRectangle(b, 0f, 0f, Width, Height);
@@ -748,9 +757,9 @@ namespace MiPurifierNext.Ui
                 g.Clip = old;
             }
             Color ink = Selected
-                ? (Enabled ? _palette.OnAccent : UiCompactDraw.Blend(_palette.Muted, _palette.BackgroundSub, 150))
-                : (Enabled ? _palette.Muted : UiCompactDraw.Blend(_palette.Muted, _palette.BackgroundSub, 110));
-            Font font = UiTheme.Font(10.2f * s, Selected ? FontStyle.Bold : FontStyle.Regular);
+                ? (live ? _palette.OnAccent : UiCompactDraw.Blend(_palette.Muted, _palette.BackgroundSub, 150))
+                : (live ? _palette.Muted : UiCompactDraw.Blend(_palette.Muted, _palette.BackgroundSub, 110));
+            Font font = UiTheme.Font(11.0f * s, Selected ? FontStyle.Bold : FontStyle.Regular);
             TextRenderer.DrawText(g, Text ?? "", font, new Rectangle(0, 0, Width, Height), ink,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix |
                 TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
@@ -1158,7 +1167,7 @@ namespace MiPurifierNext.Ui
     public sealed class UiCompactForm : Form
     {
         public const int LogicalWidth = 300;
-        public const int LogicalHeight = 300;
+        public const int LogicalHeight = 310;
         private const int GameListVisibleRows = 7;
         private const int ProcessListVisibleRows = 8;
         private const uint SWP_NOSIZE = 0x0001;
@@ -1206,7 +1215,8 @@ namespace MiPurifierNext.Ui
         private IntPtr _mouseHook = IntPtr.Zero;
         private UserPreferenceChangedEventHandler _themeHandler;
         private SynchronizationContext _uiContext;
-        private readonly ToolTip _tips;
+        private Form _settingsHost;
+        private int _modalGuard;
         private readonly CompactIconButton _gamesButton;
         private readonly CompactIconButton _powerButton;
         private readonly CompactModeButton _sleepButton;
@@ -1303,7 +1313,6 @@ namespace MiPurifierNext.Ui
             _gamesButton.AccessibleDescription = "打开游戏规则列表";
             _gamesButton.LinkStyle = true;
             _powerButton = new CompactIconButton("power");
-            _powerButton.Text = "电源";
             _powerButton.AccessibleName = "净化器电源状态未知";
             _powerButton.AccessibleDescription = "切换净化器电源";
             _sleepButton = new CompactModeButton(UiPurifierMode.Sleep);
@@ -1504,19 +1513,6 @@ namespace MiPurifierNext.Ui
             _processSearchBox.Leave += delegate { UpdateSearchPlaceholder(); };
             _processSearchPlaceholder.Click += delegate { try { _processSearchBox.Focus(); } catch { } };
 
-            _tips = new ToolTip();
-            _tips.SetToolTip(_gamesButton, "打开游戏规则列表");
-            _tips.SetToolTip(_powerButton, "切换净化器电源");
-            _tips.SetToolTip(_sleepButton, "切换为睡眠模式");
-            _tips.SetToolTip(_favoriteButton, "切换为最爱模式");
-            _tips.SetToolTip(_autoButton, "切换为自动模式");
-            _tips.SetToolTip(_levelSlider, "风速档位，0–17 档");
-            _tips.SetToolTip(_statusButton, "查看连接状态；离线时点击重连，未连接时打开设置");
-            _tips.SetToolTip(_manualButton, "结束手动控制并恢复自动温控");
-            _tips.SetToolTip(_settingsButton, "打开连接与高级设置");
-            _tips.SetToolTip(_addButton, "添加游戏");
-            _tips.SetToolTip(_noFocusSwitch, "开启后，游戏运行时打开小窗不会把游戏切到后台");
-            _tips.SetToolTip(_pickProcessButton, "从运行中的进程选择");
 
             ApplyPalette();
             UpdateControlVisibility();
@@ -1542,6 +1538,7 @@ namespace MiPurifierNext.Ui
             _sleepButton.Selected = _state.Mode == UiPurifierMode.Sleep;
             _favoriteButton.Selected = _state.Mode == UiPurifierMode.Favorite;
             _autoButton.Selected = _state.Mode == UiPurifierMode.Auto;
+            _sleepButton.Dimmed = _favoriteButton.Dimmed = _autoButton.Dimmed = !_state.ManualOverride;
             _sleepButton.AccessibleDescription = "切换为睡眠模式" + (_sleepButton.Selected ? "，当前已选中" : "");
             _favoriteButton.AccessibleDescription = "切换为最爱模式" + (_favoriteButton.Selected ? "，当前已选中" : "");
             _autoButton.AccessibleDescription = "切换为自动模式" + (_autoButton.Selected ? "，当前已选中" : "");
@@ -1558,7 +1555,6 @@ namespace MiPurifierNext.Ui
             _levelSlider.AccentColor = _toneSolid;
             if (!_levelSlider.IsInteracting) _levelSlider.SetInitialValue(_state.Level);
             _powerButton.Enabled = _state.PowerEnabled;
-            _powerButton.Text = string.IsNullOrEmpty(_state.PowerText) ? "电源" : _state.PowerText;
             _powerButton.AccessibleName = !_state.PowerKnown ? "净化器电源状态未知" : (_state.PowerOn ? "关闭净化器电源" : "开启净化器电源");
             _statusButton.Text = CapsuleText();
             _statusButton.Enabled = _state.ReconnectClickable;
@@ -1576,16 +1572,10 @@ namespace MiPurifierNext.Ui
             _sleepButton.SelectedFillColor = _toneFill;
             _favoriteButton.SelectedFillColor = _toneFill;
             _autoButton.SelectedFillColor = _toneFill;
-            string tip = _state.ControlText ?? "";
-            if (!string.IsNullOrEmpty(_state.ControlDetail)) tip = tip.Length == 0 ? _state.ControlDetail : tip + " · " + _state.ControlDetail;
-            if (!string.IsNullOrEmpty(_state.TempHint) && tip.IndexOf(_state.TempHint, StringComparison.Ordinal) < 0)
-                tip = tip.Length == 0 ? _state.TempHint : tip + " · " + _state.TempHint;
-            try { _tips.SetToolTip(this, tip); } catch { }
             string filterValue = FilterDisplayValue();
             _filterHotspot.Text = filterValue;
             _filterHotspot.ForeColor = filterValue == "--" ? _palette.Muted : _palette.Text;
             string filterTip = "滤芯 " + FilterValueForTip();
-            try { _tips.SetToolTip(_filterHotspot, filterTip); } catch { }
             _filterHotspot.AccessibleName = filterTip;
             _filterHotspot.AccessibleDescription = filterTip;
             UpdateAccessibleSummary();
@@ -1642,7 +1632,9 @@ namespace MiPurifierNext.Ui
         private string FilterDisplayValue()
         {
             string value = string.IsNullOrEmpty(_state.FilterValue) ? "--" : _state.FilterValue.Trim();
-            return value.Length == 0 ? "--" : value;
+            if (value.Length == 0) value = "--";
+            if (value != "--" && _state.FilterDays >= 0) value = value + " " + _state.FilterDays + "天";
+            return value;
         }
 
         private string FilterValueForTip()
@@ -1692,8 +1684,51 @@ namespace MiPurifierNext.Ui
             Invalidate();
         }
 
+        public void ShowSettingsView(Form settings)
+        {
+            if (settings == null) return;
+            HideSettingsHost();
+            _formError = "";
+            _gameListError = "";
+            _removeConfirmIndex = -1;
+            _hoverRow = -1;
+            _view = UiCompactView.Settings;
+            _settingsHost = settings;
+            settings.TopLevel = false;
+            settings.FormBorderStyle = FormBorderStyle.None;
+            settings.ShowInTaskbar = false;
+            settings.StartPosition = FormStartPosition.Manual;
+            settings.Location = new Point(0, 0);
+            Controls.Add(settings);
+            settings.Show();
+            UpdateControlVisibility();
+            ApplyScaleAndLayout();
+            settings.Bounds = new Rectangle(0, 0, ClientSize.Width, ClientSize.Height);
+            settings.BringToFront();
+            Invalidate(true);
+        }
+
+        private void HideSettingsHost()
+        {
+            Form host = _settingsHost;
+            if (host == null) return;
+            _settingsHost = null;
+            try { Controls.Remove(host); } catch { }
+            try
+            {
+                if (host.IsHandleCreated) host.BeginInvoke((Action)delegate { try { host.Dispose(); } catch { } });
+                else host.Dispose();
+            }
+            catch { try { host.Dispose(); } catch { } }
+            if (_modalGuard > 0) _modalGuard = 0;
+        }
+
+        internal void EnterModalState() { _modalGuard++; }
+        internal void LeaveModalState() { if (_modalGuard > 0) _modalGuard--; }
+
         public void ShowControlView()
         {
+            HideSettingsHost();
             _formError = "";
             _gameListError = "";
             _removeConfirmIndex = -1;
@@ -1705,6 +1740,7 @@ namespace MiPurifierNext.Ui
 
         public void ShowGameListView()
         {
+            HideSettingsHost();
             _formError = "";
             _gameListError = "";
             _removeConfirmIndex = -1;
@@ -2149,6 +2185,8 @@ namespace MiPurifierNext.Ui
             bool gameList = _view == UiCompactView.GameList;
             bool addOrEdit = _view == UiCompactView.AddGame || _view == UiCompactView.EditGame;
             bool pickProcess = _view == UiCompactView.PickProcess;
+            bool settings = _view == UiCompactView.Settings;
+            if (_settingsHost != null) _settingsHost.Visible = settings;
             _gamesButton.Visible = control;
             _powerButton.Visible = control;
             _sleepButton.Visible = control;
@@ -2195,29 +2233,28 @@ namespace MiPurifierNext.Ui
         internal void LayoutControls()
         {
             float s = UiScale();
-            _gamesButton.Bounds = S(6, 281, 100, 19);
-            _gamesButton.Font = UiTheme.Font(9.8f * s, FontStyle.Regular);
-            _powerButton.Bounds = S(240, 10, 46, 22);
-            _powerButton.Font = UiTheme.Font(9.4f * s, FontStyle.Bold);
-            Font statusFont = UiTheme.Font(9.0f * s, FontStyle.Regular);
+            _gamesButton.Bounds = S(6, 285, 100, 20);
+            _gamesButton.Font = UiTheme.Font(10.5f * s, FontStyle.Regular);
+            _powerButton.Bounds = S(266, 10, 22, 22);
+            Font statusFont = UiTheme.Font(9.5f * s, FontStyle.Regular);
             _statusButton.Font = statusFont;
             Size statusText = TextRenderer.MeasureText(_statusButton.Text ?? "", statusFont, new Size(400, 40), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
             int statusWidth = Math.Max(S(44), statusText.Width + S(29));
             _statusButton.Bounds = new Rectangle(S(232) - statusWidth, S(10), statusWidth, S(22));
             _statusButton.TextAlign = ContentAlignment.MiddleLeft;
-            _manualButton.Bounds = S(120, 124, 60, 16);
-            _manualButton.Font = UiTheme.Font(8.2f * s, FontStyle.Bold);
+            _manualButton.Bounds = S(118, 125, 64, 18);
+            _manualButton.Font = UiTheme.Font(9.0f * s, FontStyle.Bold);
             _manualButton.TextAlign = ContentAlignment.MiddleCenter;
-            _sleepButton.Bounds = S(12, 168, 92, 29);
-            _favoriteButton.Bounds = S(104, 168, 92, 29);
-            _autoButton.Bounds = S(196, 168, 92, 29);
+            _sleepButton.Bounds = S(12, 165, 92, 30);
+            _favoriteButton.Bounds = S(104, 165, 92, 30);
+            _autoButton.Bounds = S(196, 165, 92, 30);
             _sleepButton.Font = UiTheme.Font(10.2f * s, FontStyle.Regular);
             _favoriteButton.Font = UiTheme.Font(10.2f * s, FontStyle.Regular);
             _autoButton.Font = UiTheme.Font(10.2f * s, FontStyle.Regular);
-            _settingsButton.Bounds = S(194, 281, 100, 19);
-            _settingsButton.Font = UiTheme.Font(9.8f * s, FontStyle.Regular);
+            _settingsButton.Bounds = S(194, 285, 100, 20);
+            _settingsButton.Font = UiTheme.Font(10.5f * s, FontStyle.Regular);
             _settingsButton.TextAlign = ContentAlignment.MiddleRight;
-            _levelSlider.Bounds = S(44, 202, 194, 26);
+            _levelSlider.Bounds = S(44, 199, 194, 26);
             _backButton.Bounds = S(8, 6, 120, 24);
             _backButton.Font = UiTheme.Font(11.0f * s, FontStyle.Bold);
             _backButton.TextAlign = ContentAlignment.MiddleLeft;
@@ -2245,8 +2282,8 @@ namespace MiPurifierNext.Ui
             _processSearchBox.Font = UiTheme.Font(10.2f * s, FontStyle.Regular);
             _processSearchPlaceholder.Bounds = _processSearchBox.Bounds;
             _processSearchPlaceholder.Font = _processSearchBox.Font;
-            _filterHotspot.Bounds = S(220, 249, 66, 17);
-            _filterHotspot.Font = UiTheme.Font(8.8f * s, FontStyle.Bold);
+            _filterHotspot.Bounds = S(219, 246, 69, 18);
+            _filterHotspot.Font = UiTheme.Font(9.5f * s, FontStyle.Bold);
             _filterHotspot.TextAlign = ContentAlignment.MiddleCenter;
             _filterHotspot.ForeColor = _filterHotspot.Text == "--" ? _palette.Muted : _palette.Text;
         }
@@ -2342,7 +2379,7 @@ namespace MiPurifierNext.Ui
             if (_view == UiCompactView.Control) PaintControl(g, s);
             else if (_view == UiCompactView.GameList) PaintGameList(g, s);
             else if (_view == UiCompactView.PickProcess) PaintPickProcess(g, s);
-            else PaintAddEditView(g, s);
+            else if (_view != UiCompactView.Settings) PaintAddEditView(g, s);
             using (GraphicsPath border = UiDraw.RoundRect(new RectangleF(0.5f * s, 0.5f * s, Width - s, Height - s), (_dwmRounded ? 8f : 12f) * s))
             using (Pen pen = new Pen(_palette.Line, Math.Max(1f, s)))
                 g.DrawPath(pen, border);
@@ -2370,19 +2407,19 @@ namespace MiPurifierNext.Ui
             Color muted = _palette.Muted;
 
             DrawBrandRing(g, new RectangleF(14f * s, 13f * s, 15f * s, 15f * s), _palette.Accent, Math.Max(1.2f, 1.5f * s));
-            DrawText(g, "净控", UiTheme.Font(10.0f * s, FontStyle.Bold), S(33, 9, 100, 23), ink,
+            DrawText(g, "净控", UiTheme.Font(10.5f * s, FontStyle.Bold), S(33, 9, 100, 23), ink,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
             PaintRing(g, s);
 
-            DrawText(g, "档位", UiTheme.Font(9.4f * s, FontStyle.Regular), S(14, 205, 28, 20), muted,
+            DrawText(g, "档位", UiTheme.Font(10.5f * s, FontStyle.Regular), S(14, 199, 30, 24), muted,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             string levelSummary = string.IsNullOrEmpty(_state.LevelSummary) ? "不可调节" : _state.LevelSummary;
-            Color summaryColor = _state.ControlsEnabled ? _toneInk : _palette.Error;
-            DrawText(g, levelSummary, UiTheme.Font(9.2f * s, FontStyle.Bold), S(238, 205, 48, 20), summaryColor,
+            Color summaryColor = !_state.ControlsEnabled ? _palette.Error : (_state.ManualOverride ? _toneInk : _palette.Muted);
+            DrawText(g, levelSummary, UiTheme.Font(10.5f * s, FontStyle.Bold), S(206, 199, 82, 24), summaryColor,
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
 
-            RectangleF metrics = new RectangleF(12f * s, 233f * s, 276f * s, 39f * s);
+            RectangleF metrics = new RectangleF(12f * s, 229f * s, 276f * s, 44f * s);
             UiDraw.FillRound(g, _palette.BackgroundSub, metrics, 9f * s);
             PaintMetric(g, s, 0, "PM2.5", _state.Pm25Value);
             PaintMetric(g, s, 1, "室温", _state.RoomValue);
@@ -2390,7 +2427,7 @@ namespace MiPurifierNext.Ui
             PaintMetric(g, s, 3, "滤芯", _state.FilterValue);
 
             using (Pen footer = new Pen(_palette.Line, Math.Max(1f, s)))
-                g.DrawLine(footer, 12f * s, 281f * s, 288f * s, 281f * s);
+                g.DrawLine(footer, 12f * s, 284f * s, 288f * s, 284f * s);
         }
 
         private void PaintMetric(Graphics g, float s, int column, string label, string value)
@@ -2398,11 +2435,11 @@ namespace MiPurifierNext.Ui
             float cellW = 69f * s;
             int left = (int)Math.Round(12f * s + column * cellW);
             int width = (int)Math.Round(cellW);
-            DrawText(g, label, UiTheme.Font(7.8f * s, FontStyle.Regular), new Rectangle(left, S(237), width, S(13)), _palette.Muted,
+            DrawText(g, label, UiTheme.Font(9.5f * s, FontStyle.Regular), new Rectangle(left, S(232), width, S(14)), _palette.Muted,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
             bool placeholder = string.IsNullOrEmpty(value) || value == "--";
-            DrawText(g, placeholder ? "--" : value, UiTheme.Font(8.8f * s, FontStyle.Bold),
-                new Rectangle(left, S(249), width, S(17)), placeholder ? _palette.Muted : _palette.Text,
+            DrawText(g, placeholder ? "--" : value, UiTheme.Font(10.5f * s, FontStyle.Bold),
+                new Rectangle(left, S(246), width, S(18)), placeholder ? _palette.Muted : _palette.Text,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
         }
 
@@ -2447,15 +2484,15 @@ namespace MiPurifierNext.Ui
             string hint = _state.TempHint ?? "";
             if (hint.Length > 0 && (hint == controlText || hint == detail || detail.IndexOf(hint, StringComparison.Ordinal) >= 0)) hint = "";
 
-            float labelTop = hasButton ? 60f : 67f;
+            float labelTop = 54f;
             DrawText(g, string.IsNullOrEmpty(_state.TempLabel) ? "CPU 温度" : _state.TempLabel,
-                UiTheme.Font(8.6f * s, FontStyle.Regular),
-                new Rectangle((int)(cx - 50f * s), (int)(labelTop * s), (int)(100f * s), (int)(12f * s)), _palette.Muted,
+                UiTheme.Font(9.5f * s, FontStyle.Regular),
+                new Rectangle((int)(cx - 50f * s), (int)(labelTop * s), (int)(100f * s), (int)(14f * s)), _palette.Muted,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
 
             Font big = temp == "--"
                 ? UiTheme.NumLight((hasButton ? 24f : 26f) * s, FontStyle.Regular)
-                : UiTheme.NumLight((hasButton ? 28f : 34f) * s, FontStyle.Regular);
+                : UiTheme.NumLight((hasButton ? 28f : 32f) * s, FontStyle.Regular);
             using (SolidBrush brush = new SolidBrush(_palette.Text))
             using (StringFormat format = new StringFormat(StringFormat.GenericTypographic))
             {
@@ -2463,28 +2500,28 @@ namespace MiPurifierNext.Ui
                 format.LineAlignment = StringAlignment.Center;
                 format.FormatFlags |= StringFormatFlags.NoClip | StringFormatFlags.NoWrap;
                 RectangleF tempRect = hasButton
-                    ? new RectangleF(cx - 56f * s, 72f * s, 112f * s, 28f * s)
-                    : new RectangleF(cx - 56f * s, 79f * s, 112f * s, 36f * s);
+                    ? new RectangleF(cx - 56f * s, 66f * s, 112f * s, 30f * s)
+                    : new RectangleF(cx - 56f * s, 68f * s, 112f * s, 38f * s);
                 g.DrawString(temp, big, brush, tempRect, format);
             }
 
-            float controlTop = hasButton ? 100f : 111f;
-            DrawText(g, controlText, UiTheme.Font((hasButton ? 8.6f : 9.0f) * s, FontStyle.Bold),
-                new Rectangle((int)(cx - 50f * s), (int)(controlTop * s), (int)(100f * s), (int)(13f * s)), _toneInk,
+            float controlTop = hasButton ? 97f : 106f;
+            DrawText(g, controlText, UiTheme.Font(9.5f * s, FontStyle.Bold),
+                new Rectangle((int)(cx - 52f * s), (int)(controlTop * s), (int)(104f * s), (int)(14f * s)), _toneInk,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
 
-            float detailTop = hasButton ? 112f : 123f;
+            float detailTop = hasButton ? 111f : 120f;
             string detailText = detail.Length > 0 ? detail : hint;
             if (detailText.Length > 0)
             {
-                DrawText(g, detailText, UiTheme.Font(7.4f * s, FontStyle.Regular),
-                    new Rectangle((int)(cx - 44f * s), (int)(detailTop * s), (int)(88f * s), (int)(11f * s)), _palette.Muted,
+                DrawText(g, detailText, UiTheme.Font(8.6f * s, FontStyle.Regular),
+                    new Rectangle((int)(cx - 48f * s), (int)(detailTop * s), (int)(96f * s), (int)(13f * s)), _palette.Muted,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
             }
             if (detail.Length > 0 && hint.Length > 0 && !hasButton)
             {
-                DrawText(g, hint, UiTheme.Font(7.2f * s, FontStyle.Regular),
-                    new Rectangle((int)(cx - 44f * s), (int)(133f * s), (int)(88f * s), (int)(11f * s)),
+                DrawText(g, hint, UiTheme.Font(8.6f * s, FontStyle.Regular),
+                    new Rectangle((int)(cx - 48f * s), (int)(133f * s), (int)(96f * s), (int)(13f * s)),
                     UiCompactDraw.Blend(_palette.Muted, _palette.Background, 190),
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
             }
@@ -2949,7 +2986,7 @@ namespace MiPurifierNext.Ui
         protected override void OnDeactivate(EventArgs e)
         {
             base.OnDeactivate(e);
-            if (!_disposed && Visible) Dismiss();
+            if (!_disposed && Visible && _modalGuard == 0) Dismiss();
         }
 
         protected override void OnVisibleChanged(EventArgs e)
@@ -3256,6 +3293,7 @@ namespace MiPurifierNext.Ui
         protected override void Dispose(bool disposing)
         {
             _disposed = true;
+            HideSettingsHost();
             UninstallMouseHook();
             if (disposing)
             {
@@ -3264,7 +3302,6 @@ namespace MiPurifierNext.Ui
                     try { SystemEvents.UserPreferenceChanged -= _themeHandler; } catch { }
                     _themeHandler = null;
                 }
-                if (_tips != null) { try { _tips.Dispose(); } catch { } }
                 try
                 {
                     Region region = Region;
