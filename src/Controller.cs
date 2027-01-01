@@ -159,7 +159,7 @@ namespace MiPurifierNext
             _connection = connection;
             _credentials = credentials;
             _findOnLan = findOnLan ?? new Func<long, int, string>(MiIoClient.FindOnLan);
-            DryRun = cfg.GetBool("control.dryRun", true);
+            DryRun = cfg.GetBool("control.dryRun", false);
             _manualOverride = cfg.GetBool("control.manualOverride", false);
             _strategy = NormalizeStrategy(cfg.GetStr("control.strategy", "temp2"));
             _games.Configure(cfg);
@@ -213,7 +213,7 @@ namespace MiPurifierNext
         public string ReloadConfig()
         {
             _games.Configure(_cfg);
-            DryRun = _cfg.GetBool("control.dryRun", true);
+            DryRun = _cfg.GetBool("control.dryRun", false);
             AppLog.SetKeepDays(_cfg.GetInt("logging.keepDays", 14));
             SessionWatch.UpdateEndpoint(_connection == null ? "" : _connection.Address,
                 _connection == null ? "" : _connection.Token,

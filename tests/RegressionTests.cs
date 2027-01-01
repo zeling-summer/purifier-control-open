@@ -90,6 +90,7 @@ namespace MiPurifierNext.Tests
             Run("program ui exit ignores session ending", TestProgramUiExitCondition);
             Run("session watch update endpoint", TestSessionWatchUpdateEndpoint);
             Run("controller reload syncs session watch", TestControllerReloadSyncsSessionWatch);
+            Run("dry run defaults to automatic control", TestDryRunDefaultsToAutoControl);
             Run("miIO error response advances stamp", TestMiIoErrorResponseAdvancesStamp);
             Run("power-off fast validates ack", TestPowerOffFastValidatesAck);
 
@@ -3461,6 +3462,38 @@ namespace MiPurifierNext.Tests
                 Check(!File.ReadAllText(path, Encoding.UTF8).Contains("10.1.2.3"), "controller reload does not copy connection into config");
                 ctl.StopSilent();
                 SessionWatch.UpdateEndpoint("", "", true);
+            }
+            finally { try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { } }
+        }
+        private static void TestDryRunDefaultsToAutoControl()
+        {
+            string path = TempFile("config.json");
+            try
+            {
+                File.WriteAllText(path, "{\"control\":{\"strategy\":\"temp2\"}}", Encoding.UTF8);
+                AppConfig cfg = new AppConfig(path);
+                Controller ctl = new Controller(cfg);
+                try
+                {
+                    Check(!ctl.DryRun && !ctl.GetSnapshot().DryRun, "config without control.dryRun auto-controls after connecting");
+                }
+                finally { ctl.StopSilent(); }
+
+                File.WriteAllText(path, "{\"control\":{\"strategy\":\"temp2\",\"dryRun\":true}}", Encoding.UTF8);
+                File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(2));
+                AppConfig shadowCfg = new AppConfig(path);
+                Controller shadow = new Controller(shadowCfg);
+                try
+                {
+                    Check(shadow.DryRun, "explicit control.dryRun=true still selects shadow mode");
+                    File.WriteAllText(path, "{\"control\":{\"strategy\":\"temp2\"}}", Encoding.UTF8);
+                    File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(4));
+                    string error;
+                    bool reloaded = shadowCfg.ReloadIfChanged(out error);
+                    shadow.ReloadConfig();
+                    Check(reloaded && error == null && !shadow.DryRun, "reloading a config without control.dryRun restores auto control");
+                }
+                finally { shadow.StopSilent(); }
             }
             finally { try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { } }
         }

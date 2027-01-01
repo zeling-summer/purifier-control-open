@@ -1,7 +1,7 @@
 ﻿{
   "control": {
     "strategy": "temp2",
-    "dryRun": true,
+    "dryRun": false,
     "tempOnC": 68,
     "tempOffC": 64,
     "stHighOnC": 72,
