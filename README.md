@@ -1,6 +1,8 @@
 # 净控
 
-净控是一个面向中文用户的 Windows 本地净化器控制工具，由作者此前自用的旧版净控（v2.2.3）整理而来（该旧版不随本仓库发布）。
+净控是一个面向中文用户的 Windows 小米 / 米家空气净化器本地控制工具：按 CPU / GPU 温度自动调节风速和档位（两态温控、智能温控、自定义曲线），支持游戏运行时自动强档（游戏锁）、睡眠 / 最爱 / 自动模式、开机自启和 Windows 关机自动断电。控制和状态读取通过局域网 UDP 54321 直连设备（老式 miIO 指令与本地 MIoT-spec 映射），不经过小米云端服务器。由作者此前自用的旧版净控（v2.2.3）整理而来（该旧版不随本仓库发布）。
+
+English: a lightweight Windows desktop controller for Xiaomi Mi Air Purifier over the local network (miIO / local MIoT), with CPU/GPU temperature based automatic fan speed control, game lock and a dynamic tray icon.
 
 ## 免责声明
 
