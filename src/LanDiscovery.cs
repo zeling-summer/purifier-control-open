@@ -38,7 +38,7 @@ namespace MiPurifierNext
                     found = DiscoverCore(udp, BuildBroadcastTargets(), timeoutMs > 0 ? timeoutMs : 1500, 4, 0);
                 }
             }
-            catch { }
+            catch (Exception ex) { AppLog.DebugThrottled("lan-discover", "局域网发现异常：" + ex.Message, 300); }
             return found;
         }
 
@@ -85,7 +85,7 @@ namespace MiPurifierNext
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { AppLog.DebugThrottled("lan-targets", "枚举广播地址失败：" + ex.Message, 300); }
             return targets;
         }
 
@@ -146,7 +146,8 @@ namespace MiPurifierNext
                     {
                         IPEndPoint target = targets[i];
                         if (target == null) continue;
-                        try { udp.Send(hello, hello.Length, target); } catch { }
+                        try { udp.Send(hello, hello.Length, target); }
+                        catch (Exception ex) { AppLog.DebugThrottled("lan-send", "发送发现包失败：" + ex.Message, 300); }
                     }
                     sent++;
                     nextSend = PolicyEngine.MonotonicSec() + intervalMs / 1000.0;

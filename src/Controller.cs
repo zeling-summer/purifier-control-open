@@ -645,7 +645,8 @@ namespace MiPurifierNext
                 // 暂停期间仍刷新设备时间戳，确保关机包不会被设备按旧 ts 静默丢弃
                 if (Online && _device != null && (now - _lastTsRefresh) >= 30)
                 {
-                    try { if (_device.EnsureFreshStamp(0)) _lastTsRefresh = now; } catch { }
+                    try { if (_device.EnsureFreshStamp(0)) _lastTsRefresh = now; }
+                    catch (Exception ex) { AppLog.DebugThrottled("hold-stamp", "暂停期间刷新设备时间戳失败：" + ex.Message, 300); }
                 }
                 return;
             }
@@ -1131,7 +1132,11 @@ namespace MiPurifierNext
                 object power;
                 return status != null && status.TryGetValue("power", out power) && power != null;
             }
-            catch { return false; }
+            catch (Exception ex)
+            {
+                AppLog.DebugThrottled("rediscover-verify", "重发现候选验证异常：" + ex.Message, 300);
+                return false;
+            }
             finally { if (probe != null) { try { probe.Close(); } catch { } } }
         }
 

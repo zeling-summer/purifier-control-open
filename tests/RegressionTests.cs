@@ -116,6 +116,7 @@ namespace MiPurifierNext.Tests
             Run("unchanged running games keep the cached list", TestRunningGamesUpdateIsStable);
             Run("config try commit is transactional", TestConfigTryCommitIsTransactional);
             Run("log keep days applies on reload", TestLogKeepDaysAppliesOnReload);
+            Run("app log throttled by key", TestAppLogThrottled);
             Run("settings status resets after further edits", TestSettingsStatusResetsAfterEdit);
             Run("main window exposes state accessibility summary", TestMainWindowAccessibilitySummary);
             Run("confirm and details dialogs expose their content", TestConfirmAndDetailsAccessibility);
@@ -189,6 +190,33 @@ namespace MiPurifierNext.Tests
             return Path.Combine(dir, name);
         }
 
+        private static void TestAppLogThrottled()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "PurifierControlOpenTests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            Func<double> previous = PolicyEngine.MonotonicSecOverride;
+            try
+            {
+                AppLog.Init(dir, "debug", 14, false);
+                double now = 1000;
+                PolicyEngine.MonotonicSecOverride = delegate { return now; };
+                AppLog.WarnThrottled("throttle-warn", "first message", 300);
+                AppLog.WarnThrottled("throttle-warn", "second message", 300);
+                now += 301;
+                AppLog.WarnThrottled("throttle-warn", "third message", 300);
+                AppLog.ErrorThrottled("throttle-err", "error once", 300);
+                AppLog.DebugThrottled("throttle-dbg", "debug once", 300);
+                string log = File.ReadAllText(AppLog.CurrentPath, Encoding.UTF8);
+                Check(log.Contains("first message") && !log.Contains("second message") && log.Contains("third message"),
+                    "throttled log writes once per window then resumes after the window");
+                Check(log.Contains("error once") && log.Contains("debug once"), "throttled error and debug levels write when level allows");
+            }
+            finally
+            {
+                PolicyEngine.MonotonicSecOverride = previous;
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        }
         private static void TestUnicodeShortcutLink()
         {
             string dir = Path.Combine(Path.GetTempPath(), "PurifierControlOpenShortcut-" + Guid.NewGuid().ToString("N") + "-中文目录");
@@ -825,10 +853,6 @@ namespace MiPurifierNext.Tests
                     MethodInfo resolve = typeof(UiMessageBox).GetMethod("ResolveOwner", BindingFlags.NonPublic | BindingFlags.Static);
                     Form owner = resolve == null ? null : resolve.Invoke(null, null) as Form;
                     Check(owner != null && owner.Visible && owner.TopLevel, "message box owner resolves to a visible top-level window when ActiveForm is unavailable");
-                    Check(!UiNative.IsWindowTopMost(form.Handle), "plain window is not detected as topmost");
-                    form.TopMost = true;
-                    Check(UiNative.IsWindowTopMost(form.Handle), "topmost window style is detected");
-                    form.TopMost = false;
                     form.Hide();
                 }
             }

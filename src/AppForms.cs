@@ -489,7 +489,8 @@ namespace MiPurifierNext
                 _dismissTimer.Tick += delegate
                 {
                     _dismissTimer.Stop();
-                    try { DismissDialogsAndShowTrayMenu(); } catch { }
+                    try { DismissDialogsAndShowTrayMenu(); }
+                    catch (Exception ex) { AppLog.WarnThrottled("dismiss-timer", "收起对话框异常：" + ex.Message, 300); }
                 };
             }
             _dismissTimer.Stop();

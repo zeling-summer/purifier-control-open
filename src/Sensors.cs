@@ -182,10 +182,14 @@ namespace MiPurifierNext
                             list.Add(pc);
                             pc = null;
                         }
-                        catch { if (pc != null) { try { pc.Dispose(); } catch { } } }
+                        catch (Exception ex)
+                        {
+                            AppLog.DebugThrottled("cpu-counter", "读取 Thermal Zone 计数器失败：" + ex.Message, 300);
+                            if (pc != null) { try { pc.Dispose(); } catch { } }
+                        }
                     }
                 }
-                catch { }
+                catch (Exception ex) { AppLog.DebugThrottled("cpu-counter-cat", "枚举 Thermal Zone 计数器失败：" + ex.Message, 300); }
                 _thermalCounters = list.ToArray();
             }
             double best = double.MinValue;
@@ -199,7 +203,7 @@ namespace MiPurifierNext
                     if (c < -40 || c > 200) continue;
                     if (c > best) best = c;
                 }
-                catch { }
+                catch (Exception ex) { AppLog.DebugThrottled("cpu-counter-read", "读取 CPU 温度计数器失败：" + ex.Message, 300); }
             }
             return best == double.MinValue ? (double?)null : Math.Round(best, 1);
         }
@@ -230,7 +234,7 @@ namespace MiPurifierNext
                     return _lastCpu;
                 }
             }
-            catch { }
+            catch (Exception ex) { AppLog.DebugThrottled("cpu-temp", "读取 CPU 温度失败：" + ex.Message, 300); }
             _cpuBackoffAt = now + CpuProbeBackoffSeconds(_thermalCounters != null && _thermalCounters.Length > 0);
             return null;
         }
@@ -352,7 +356,7 @@ namespace MiPurifierNext
                         }
                     }
                 }
-                catch { }
+                catch (Exception ex) { AppLog.DebugThrottled("gpu-smi", "读取 nvidia-smi 温度失败：" + ex.Message, 300); }
                 _smiBackoffAt = NextSmiProbeAt(now, false);
             }
         }

@@ -129,6 +129,37 @@ namespace MiPurifierNext
         public static void Error(string message) { Write(message, "error"); }
         public static void Debug(string message) { Write(message, "debug"); }
 
+        private static readonly Dictionary<string, double> ThrottleLast = new Dictionary<string, double>(StringComparer.Ordinal);
+
+        // 同一 key 在 windowSec 内只写一条，避免 1 秒级路径（界面刷新、传感器探测）出错时把日志刷爆。
+        public static void WarnThrottled(string key, string message, int windowSec)
+        {
+            if (ThrottleAllowed(key, windowSec)) Write(message, "warn");
+        }
+
+        public static void ErrorThrottled(string key, string message, int windowSec)
+        {
+            if (ThrottleAllowed(key, windowSec)) Write(message, "error");
+        }
+
+        public static void DebugThrottled(string key, string message, int windowSec)
+        {
+            if (ThrottleAllowed(key, windowSec)) Write(message, "debug");
+        }
+
+        private static bool ThrottleAllowed(string key, int windowSec)
+        {
+            string k = key ?? "";
+            double now = PolicyEngine.MonotonicSec();
+            lock (Gate)
+            {
+                double last;
+                if (ThrottleLast.TryGetValue(k, out last) && (now - last) < Math.Max(0, windowSec)) return false;
+                ThrottleLast[k] = now;
+                return true;
+            }
+        }
+
         public static string CurrentPath
         {
             get

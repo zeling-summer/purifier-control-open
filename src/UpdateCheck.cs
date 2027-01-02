@@ -90,7 +90,8 @@ namespace MiPurifierNext
         {
             if (done != null)
             {
-                try { done(info); } catch { }
+                try { done(info); }
+                catch (Exception ex) { AppLog.WarnThrottled("update-deliver", "更新检查回调异常：" + ex.Message, 300); }
             }
         }
 
