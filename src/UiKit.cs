@@ -186,6 +186,17 @@ namespace MiPurifierNext.Ui
             return value.HasValue ? value.Value.ToString("0.0", CultureInfo.InvariantCulture) + suffix : "--";
         }
 
+        // 主窗口圆环是温度刻度：30°C 空环、90°C 满环，中间线性；没有读数时不填充。
+        private const double RingMinC = 30.0;
+        private const double RingMaxC = 90.0;
+
+        private static double TempRingFraction(double? slowTemp)
+        {
+            if (!slowTemp.HasValue || double.IsNaN(slowTemp.Value) || double.IsInfinity(slowTemp.Value)) return 0.0;
+            double f = (slowTemp.Value - RingMinC) / (RingMaxC - RingMinC);
+            return f < 0.0 ? 0.0 : (f > 1.0 ? 1.0 : f);
+        }
+
         private static string SyncAgeText(double ageSeconds)
         {
             if (ageSeconds < 0) return "未同步";
@@ -319,11 +330,8 @@ namespace MiPurifierNext.Ui
                 v.BoostText = "取消助推 · 剩 " + m + " 分";
                 v.BoostActive = true;
             }
-            if (s.IsBoosting) v.RingFraction = 0.94;
-            else if (s.GameActive) v.RingFraction = 0.90;
-            else if (s.State == PurifierState.Hot) v.RingFraction = 0.84;
-            else if (s.State == PurifierState.Low) v.RingFraction = 0.58;
-            else v.RingFraction = 0.32;
+            // 圆环刻度跟随环内显示的温度（慢中值），不再跟档位、助推、游戏锁或手动档位。
+            v.RingFraction = TempRingFraction(s.SlowTemp);
 
             v.StrategyText = data.StrategyText ?? "--";
             v.HighThresholdText = data.HighThresholdText ?? "--";
@@ -381,13 +389,6 @@ namespace MiPurifierNext.Ui
                     else if (level >= 0) v.GearText = level + " 档";
                     if (level >= 0)
                         v.FavoriteAreaText = "约 " + (data.AreaBase + data.AreaStep * (level - 1)).ToString("0.0", CultureInfo.InvariantCulture) + "㎡";
-                    if (s.ManualOverride)
-                    {
-                        if (!v.PurifierPowerOn) v.RingFraction = 0.0;
-                        else if (v.PurifierMode == UiPurifierMode.Auto) v.RingFraction = 0.65;
-                        else if (v.PurifierMode == UiPurifierMode.Favorite) v.RingFraction = 0.55 + 0.4 * Math.Max(0, Math.Min(17, level)) / 17.0;
-                        else v.RingFraction = 0.32;
-                    }
                     string rpm = MiIoClient.GetString(st, "motor1_speed");
                     if (!string.IsNullOrEmpty(rpm)) v.RpmText = rpm + " rpm";
                 }
@@ -418,13 +419,6 @@ namespace MiPurifierNext.Ui
                     v.GearText = v.FavoriteLevel + " 档";
                     v.FavoriteAreaText = "约 " + (data.AreaBase + data.AreaStep * (v.FavoriteLevel - 1)).ToString("0.0", CultureInfo.InvariantCulture) + "㎡";
                 }
-            }
-            if (s.ManualOverride)
-            {
-                if (!v.PurifierPowerOn) v.RingFraction = 0.0;
-                else if (v.PurifierMode == UiPurifierMode.Auto) v.RingFraction = 0.65;
-                else if (v.PurifierMode == UiPurifierMode.Favorite) v.RingFraction = 0.55 + 0.4 * Math.Max(0, Math.Min(17, v.FavoriteLevel)) / 17.0;
-                else v.RingFraction = 0.32;
             }
             string areaShort = v.FavoriteAreaText ?? "";
             if (areaShort.StartsWith("约 ", StringComparison.Ordinal)) areaShort = areaShort.Substring(2);
@@ -1841,15 +1835,23 @@ namespace MiPurifierNext.Ui
         private static Form ResolveOwner()
         {
             Form owner = TopLevelOf(Form.ActiveForm);
-            if (owner != null && owner.Visible) return owner;
+            if (IsOwnThreadOwner(owner)) return owner;
             for (int i = Application.OpenForms.Count - 1; i >= 0; i--)
             {
                 Form form = Application.OpenForms[i];
                 if (form == null || !form.Visible) continue;
                 Form top = TopLevelOf(form);
-                if (top != null && top.Visible) return top;
+                if (IsOwnThreadOwner(top)) return top;
             }
-            return owner;
+            return null;
+        }
+
+        // Application.OpenForms 和 Form.ActiveForm 是进程级共享的：SessionWatch 的监听窗口在另一个线程上、
+        // 位于屏幕外但 Visible=true，选它当 owner 会把对话框夹到屏幕左上角并被其他窗口盖住，界面看起来像卡死。
+        private static bool IsOwnThreadOwner(Form form)
+        {
+            if (form == null || !form.Visible) return false;
+            try { return !form.InvokeRequired; } catch { return false; }
         }
 
         private static Form TopLevelOf(Form form)

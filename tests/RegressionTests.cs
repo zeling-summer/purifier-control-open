@@ -261,8 +261,22 @@ namespace MiPurifierNext.Tests
             s.IsPaused = false; s.IsBoosting = true; s.BoostUntil = now.AddSeconds(121);
             v = UiViewRules.Build(s, now);
             Check(v.BoostText.StartsWith("取消助推") && v.BoostActive, "active boost label");
-            Check(v.RingFraction > 0.9, "boost ring state");
-            s.IsBoosting = false; s.Online = false;
+            Check(Math.Abs(v.RingFraction - (63.4 - 30.0) / 60.0) < 0.0001, "ring fraction follows the displayed temperature");
+            s.IsBoosting = false;
+            s.SlowTemp = 45.0;
+            double ring45 = UiViewRules.Build(s, now).RingFraction;
+            s.SlowTemp = 75.0; s.State = PurifierState.Hot; s.IsBoosting = true; s.GameActive = true;
+            v = UiViewRules.Build(s, now);
+            Check(Math.Abs(ring45 - 0.25) < 0.0001 && Math.Abs(v.RingFraction - 0.75) < 0.0001, "ring tracks temperature instead of gear, boost or game lock");
+            s.IsBoosting = false; s.GameActive = false; s.State = PurifierState.Cool;
+            s.SlowTemp = 20.0; v = UiViewRules.Build(s, now);
+            Check(v.RingFraction == 0.0, "ring clamps to empty below 30C");
+            s.SlowTemp = 95.0; v = UiViewRules.Build(s, now);
+            Check(v.RingFraction == 1.0, "ring clamps to full at or above 90C");
+            s.SlowTemp = null; v = UiViewRules.Build(s, now);
+            Check(v.RingFraction == 0.0, "ring stays empty without a temperature reading");
+            s.SlowTemp = 63.4;
+            s.Online = false;
             v = UiViewRules.Build(s, now);
             Check(v.StatusText.StartsWith("设备离线") && v.StatusTone == UiTone.Danger, "offline status");
             s.Online = true; s.State = PurifierState.Cool; s.SlowTemp = 63.4; s.CpuTemp = 72.0; s.GpuTemp = 65.0;
@@ -854,6 +868,38 @@ namespace MiPurifierNext.Tests
                     Form owner = resolve == null ? null : resolve.Invoke(null, null) as Form;
                     Check(owner != null && owner.Visible && owner.TopLevel, "message box owner resolves to a visible top-level window when ActiveForm is unavailable");
                     form.Hide();
+                }
+                // Application.OpenForms / ActiveForm 是进程级共享的：别的线程上的可见窗口（SessionWatch 监听窗）不能当 owner。
+                Form foreign = null;
+                ManualResetEvent foreignReady = new ManualResetEvent(false);
+                Thread foreignThread = new Thread(delegate()
+                {
+                    Form f = new Form();
+                    f.FormBorderStyle = FormBorderStyle.None;
+                    f.ShowInTaskbar = false;
+                    f.StartPosition = FormStartPosition.Manual;
+                    f.Location = new Point(-32000, -32000);
+                    f.Size = new Size(2, 2);
+                    f.Text = "PurifierControlOpenWatchTest";
+                    f.Shown += delegate { foreign = f; foreignReady.Set(); };
+                    Application.Run(f);
+                });
+                foreignThread.IsBackground = true;
+                foreignThread.SetApartmentState(ApartmentState.STA);
+                foreignThread.Start();
+                try
+                {
+                    Check(foreignReady.WaitOne(5000) && foreign != null, "foreign thread window is visible for the owner check");
+                    MethodInfo resolve = typeof(UiMessageBox).GetMethod("ResolveOwner", BindingFlags.NonPublic | BindingFlags.Static);
+                    Form resolved = resolve == null ? null : resolve.Invoke(null, null) as Form;
+                    Check(resolved != foreign && (resolved == null || !resolved.InvokeRequired),
+                        "message box owner skips visible top-level windows created on other threads");
+                }
+                finally
+                {
+                    Form closing = foreign;
+                    if (closing != null) { try { closing.BeginInvoke(new Action(delegate { closing.Close(); })); } catch { } }
+                    foreignThread.Join(3000);
                 }
             }
             finally { try { Directory.Delete(dir, true); } catch { } }

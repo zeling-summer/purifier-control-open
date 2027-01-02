@@ -471,7 +471,7 @@ namespace MiPurifierNext
             for (int i = Application.OpenForms.Count - 1; i >= 0; i--)
             {
                 Form f = Application.OpenForms[i];
-                if (f == null || f == _form || !f.Visible) continue;
+                if (f == null || f == _form || !f.Visible || f.InvokeRequired) continue;
                 top = f;
                 break;
             }
