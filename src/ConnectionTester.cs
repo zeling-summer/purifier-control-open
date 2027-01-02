@@ -10,7 +10,8 @@ namespace MiPurifierNext
         Token = 2,
         Device = 3,
         TokenRejected = 4,
-        Timeout = 5
+        Timeout = 5,
+        UnsupportedModel = 6
     }
 
     public sealed class ConnectionTestResult
@@ -80,9 +81,26 @@ namespace MiPurifierNext
                 }
                 catch { }
 
+                MiotPurifierProfile profile = MiotPurifierCatalog.Resolve(model);
+                if (profile != null)
+                {
+                    if (!profile.Supported)
+                        return ConnectionTestResult.Fail(ConnectionTestFailureKind.UnsupportedModel,
+                            "该型号（" + model + "）暂不支持档位控制。");
+                    client.EnableMiot(model);
+                }
+
                 try
                 {
-                    client.GetProp(new string[] { "power" });
+                    Dictionary<string, object> status = client.GetProp(new string[] { "power" });
+                    object power;
+                    if (status == null || !status.TryGetValue("power", out power) || power == null)
+                    {
+                        ConnectionTestResult unknown = UnknownMiotResult(client, model, profile);
+                        if (unknown != null) return unknown;
+                        return ConnectionTestResult.Fail(ConnectionTestFailureKind.Device,
+                            "设备已响应，但无法读取状态。请检查设备协议是否兼容。");
+                    }
                 }
                 catch (System.IO.IOException ex)
                 {
@@ -93,8 +111,14 @@ namespace MiPurifierNext
                             "设备已握手，但读取状态超时。请重试，或检查网络和设备负载。");
                     }
                     if (detail.IndexOf("校验失败", StringComparison.Ordinal) >= 0 ||
-                        detail.IndexOf("解密失败", StringComparison.Ordinal) >= 0 ||
-                        detail.IndexOf("设备返回错误", StringComparison.Ordinal) >= 0)
+                        detail.IndexOf("解密失败", StringComparison.Ordinal) >= 0)
+                    {
+                        return ConnectionTestResult.Fail(ConnectionTestFailureKind.TokenRejected,
+                            "设备拒绝了该令牌，或设备协议不兼容。请确认令牌后重试。");
+                    }
+                    ConnectionTestResult unknown = UnknownMiotResult(client, model, profile);
+                    if (unknown != null) return unknown;
+                    if (detail.IndexOf("设备返回错误", StringComparison.Ordinal) >= 0)
                     {
                         return ConnectionTestResult.Fail(ConnectionTestFailureKind.TokenRejected,
                             "设备拒绝了该令牌，或设备协议不兼容。请确认令牌后重试。");
@@ -119,6 +143,18 @@ namespace MiPurifierNext
             {
                 if (client != null) client.Close();
             }
+        }
+
+        private static ConnectionTestResult UnknownMiotResult(MiIoClient client, string model, MiotPurifierProfile profile)
+        {
+            if (profile != null || !client.ProbeMiotDeviceInformation()) return null;
+            return ConnectionTestResult.Fail(ConnectionTestFailureKind.UnsupportedModel, UnsupportedModelMessage(model));
+        }
+
+        private static string UnsupportedModelMessage(string model)
+        {
+            string text = (model ?? "").Trim();
+            return text.Length == 0 ? "该设备的型号暂未适配。" : "该型号（" + text + "）暂未适配。";
         }
     }
 }

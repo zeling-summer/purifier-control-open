@@ -31,10 +31,11 @@ namespace MiPurifierNext
         private static string _token;
         private static bool _powerOffEnabled;
         private static long _expectedDeviceId;
+        private static string _model;
 
         public static volatile bool SessionEnding;
 
-        public static void Start(string logPath, string ip, string token, bool powerOffEnabled, long expectedDeviceId = 0)
+        public static void Start(string logPath, string ip, string token, bool powerOffEnabled, long expectedDeviceId = 0, string model = null)
         {
             lock (Gate)
             {
@@ -45,6 +46,7 @@ namespace MiPurifierNext
                 _token = token;
                 _powerOffEnabled = powerOffEnabled;
                 _expectedDeviceId = expectedDeviceId;
+                _model = model;
             }
             Log("listener started (WS_VISIBLE + DWM Cloak)");
             Thread t = new Thread(Run);
@@ -54,7 +56,7 @@ namespace MiPurifierNext
             t.Start();
         }
 
-        public static void UpdateEndpoint(string ip, string token, bool powerOffEnabled, long expectedDeviceId = 0)
+        public static void UpdateEndpoint(string ip, string token, bool powerOffEnabled, long expectedDeviceId = 0, string model = null)
         {
             lock (Gate)
             {
@@ -62,6 +64,7 @@ namespace MiPurifierNext
                 _token = token;
                 _powerOffEnabled = powerOffEnabled;
                 _expectedDeviceId = expectedDeviceId;
+                _model = model;
             }
         }
 
@@ -191,7 +194,7 @@ namespace MiPurifierNext
             Log("trigger power-off via " + source);
             SessionEnding = true;
             ArmExitWatchdog();
-            MiIoClient.SendPowerOffFast(_ip, _token, _powerOffEnabled, _logPath, _expectedDeviceId);
+            MiIoClient.SendPowerOffFast(_ip, _token, _powerOffEnabled, _logPath, _expectedDeviceId, _model);
             Log("listener: exit");
             HardExit();
         }

@@ -164,7 +164,8 @@ namespace MiPurifierNext
                     connection == null ? "" : connection.Address,
                     connection == null ? "" : connection.Token,
                     cfg.GetBool("lifecycle.powerOffAtShutdown", true),
-                    connection == null ? 0 : connection.DeviceId);
+                    connection == null ? 0 : connection.DeviceId,
+                    connection == null ? "" : connection.Model);
                 _ctl = new Controller(cfg, connection, credentials);
                 _ctl.PersistConnection = persistConnection;
                 _ui = new AppUi(_ctl, cfg, rootDir, Version, credentials);

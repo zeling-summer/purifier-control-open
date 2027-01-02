@@ -27,10 +27,21 @@ namespace MiPurifierNext
         private long _stamp;
         private double _stampUpdatedMono = double.NegativeInfinity;
         private int _messageId = CreateInitialMessageId();
+        private MiotPurifierProfile _miot;
 
         public long DeviceId { get { return _did; } }
         public long DeviceTimestamp { get { return _stamp; } }
         public string Ip { get { return _ip; } }
+        public bool IsMiot { get { return _miot != null; } }
+        public int MaxFavoriteLevel { get { return _miot != null ? _miot.MaxFavoriteLevel : MiotPurifierCatalog.LegacyMaxFavoriteLevel; } }
+
+        public bool EnableMiot(string model)
+        {
+            MiotPurifierProfile profile = MiotPurifierCatalog.Resolve(model);
+            if (profile == null || !profile.Supported) return false;
+            _miot = profile;
+            return true;
+        }
 
         public MiIoClient(string ip, string tokenHex, int timeoutMs)
             : this(ip, tokenHex, timeoutMs, Port)
@@ -107,6 +118,7 @@ namespace MiPurifierNext
 
         public Dictionary<string, object> GetProp(string[] names)
         {
+            if (_miot != null) return GetMiotProp(names);
             StringBuilder sb = new StringBuilder("[");
             for (int i = 0; i < names.Length; i++)
             {
@@ -128,14 +140,205 @@ namespace MiPurifierNext
             return map;
         }
 
-        public void SetPower(bool on) { Invoke("set_power", "[\"" + (on ? "on" : "off") + "\"]"); }
-        public void SetMode(string mode) { Invoke("set_mode", "[\"" + mode + "\"]"); }
+        public void SetPower(bool on)
+        {
+            if (_miot != null) { SetMiotProperty("power", on); return; }
+            Invoke("set_power", "[\"" + (on ? "on" : "off") + "\"]");
+        }
+        public void SetMode(string mode)
+        {
+            if (_miot != null) { SetMiotProperty("mode", MiotPurifierCatalog.ToModeCode(mode)); return; }
+            Invoke("set_mode", "[\"" + mode + "\"]");
+        }
         public void SetLevel(int level)
         {
             if (level < 0) level = 0;
             if (level > 17) level = 17;
+            if (_miot != null)
+            {
+                if (level > _miot.MaxFavoriteLevel) level = _miot.MaxFavoriteLevel;
+                SetMiotProperty("favorite_level", level);
+                return;
+            }
             Invoke("set_level_favorite", "[" + level.ToString(CultureInfo.InvariantCulture) + "]");
         }
+
+        private Dictionary<string, object> GetMiotProp(string[] names)
+        {
+            MiotPurifierProfile profile = _miot;
+            List<string> readNames = new List<string>();
+            List<MiotProperty> readRefs = new List<MiotProperty>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < names.Length; i++)
+            {
+                string name = names[i];
+                if (name == "temp_dec") AddMiotRead(profile, "temperature", readNames, readRefs, seen);
+                else if (name == "motor1_speed") AddMiotRead(profile, "motor_speed", readNames, readRefs, seen);
+                else if (name == "filter1_life") AddMiotRead(profile, "filter_life_remaining", readNames, readRefs, seen);
+                else if (name == "f1_hour")
+                {
+                    AddMiotRead(profile, "filter_life_remaining", readNames, readRefs, seen);
+                    AddMiotRead(profile, "filter_hours_used", readNames, readRefs, seen);
+                    AddMiotRead(profile, "filter_left_time", readNames, readRefs, seen);
+                }
+                else AddMiotRead(profile, name, readNames, readRefs, seen);
+            }
+
+            Dictionary<string, object> raw = ReadMiotProperties(readNames, readRefs);
+            Dictionary<string, object> map = new Dictionary<string, object>();
+            for (int i = 0; i < names.Length; i++)
+            {
+                string name = names[i];
+                object value = null;
+                switch (name)
+                {
+                    case "power": value = MiotPurifierCatalog.ToLegacyPower(MiotRaw(raw, "power")); break;
+                    case "mode": value = MiotPurifierCatalog.ToLegacyMode(MiotRaw(raw, "mode")); break;
+                    case "favorite_level": value = MiotPurifierCatalog.ToLegacyInt(MiotRaw(raw, "favorite_level")); break;
+                    case "temp_dec": value = MiotPurifierCatalog.ToLegacyTempDec(MiotRaw(raw, "temperature")); break;
+                    case "humidity": value = MiotPurifierCatalog.ToLegacyInt(MiotRaw(raw, "humidity")); break;
+                    case "aqi": value = MiotPurifierCatalog.ToLegacyInt(MiotRaw(raw, "aqi")); break;
+                    case "motor1_speed": value = MiotPurifierCatalog.ToLegacyInt(MiotRaw(raw, "motor_speed")); break;
+                    case "filter1_life": value = MiotPurifierCatalog.ToLegacyInt(MiotRaw(raw, "filter_life_remaining")); break;
+                    case "f1_hour":
+                        value = MiotPurifierCatalog.ToLegacyFilterHours(MiotRaw(raw, "filter_life_remaining"), MiotRaw(raw, "filter_hours_used"), MiotRaw(raw, "filter_left_time"));
+                        break;
+                }
+                map[name] = value;
+            }
+            return map;
+        }
+
+        private static void AddMiotRead(MiotPurifierProfile profile, string name, List<string> names, List<MiotProperty> refs, HashSet<string> seen)
+        {
+            if (seen.Contains(name)) return;
+            MiotProperty property = profile.GetProperty(name);
+            if (property == null) return;
+            seen.Add(name);
+            names.Add(name);
+            refs.Add(property);
+        }
+
+        private static object MiotRaw(Dictionary<string, object> raw, string name)
+        {
+            object value;
+            return raw != null && raw.TryGetValue(name, out value) ? value : null;
+        }
+
+        private Dictionary<string, object> ReadMiotProperties(List<string> names, List<MiotProperty> refs)
+        {
+            Dictionary<string, object> values = new Dictionary<string, object>(StringComparer.Ordinal);
+            if (names.Count == 0) return values;
+            StringBuilder sb = new StringBuilder("[");
+            for (int i = 0; i < names.Count; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append("{\"did\":\"").Append(names[i]).Append("\",\"siid\":")
+                    .Append(refs[i].Siid.ToString(CultureInfo.InvariantCulture))
+                    .Append(",\"piid\":")
+                    .Append(refs[i].Piid.ToString(CultureInfo.InvariantCulture))
+                    .Append('}');
+            }
+            sb.Append(']');
+            Dictionary<string, object> resp = Invoke("get_properties", sb.ToString());
+            object[] result = GetResultArray(resp);
+            if (result == null)
+            {
+                Close();
+                throw new IOException("MIoT get_properties 响应缺少 result");
+            }
+            for (int i = 0; i < result.Length; i++)
+            {
+                Dictionary<string, object> entry = result[i] as Dictionary<string, object>;
+                if (entry == null) continue;
+                string key = MiotResultKey(entry, names, refs);
+                if (key == null) continue;
+                object rawCode;
+                int code = 0;
+                if (entry.TryGetValue("code", out rawCode) && rawCode != null &&
+                    !int.TryParse(Convert.ToString(rawCode, CultureInfo.InvariantCulture), NumberStyles.Integer, CultureInfo.InvariantCulture, out code))
+                    continue;
+                object value = null;
+                if (code == 0)
+                {
+                    object rawValue;
+                    if (entry.TryGetValue("value", out rawValue)) value = rawValue;
+                }
+                if (!values.ContainsKey(key)) values[key] = value;
+            }
+            return values;
+        }
+
+        private static string MiotResultKey(Dictionary<string, object> entry, List<string> names, List<MiotProperty> refs)
+        {
+            string did = GetString(entry, "did");
+            if (!string.IsNullOrEmpty(did))
+            {
+                for (int i = 0; i < names.Count; i++)
+                    if (string.Equals(names[i], did, StringComparison.Ordinal)) return names[i];
+            }
+            int siid = GetInt(entry, "siid", -1);
+            int piid = GetInt(entry, "piid", -1);
+            if (siid > 0 && piid > 0)
+            {
+                for (int i = 0; i < refs.Count; i++)
+                    if (refs[i].Siid == siid && refs[i].Piid == piid) return names[i];
+            }
+            return null;
+        }
+
+        private void SetMiotProperty(string name, object value)
+        {
+            MiotProperty property = _miot.GetProperty(name);
+            if (property == null) throw new IOException("MIoT 型号不支持属性：" + name);
+            string paramsJson = "[{\"did\":\"" + name + "\",\"siid\":" +
+                property.Siid.ToString(CultureInfo.InvariantCulture) + ",\"piid\":" +
+                property.Piid.ToString(CultureInfo.InvariantCulture) + ",\"value\":" + MiotJsonValue(value) + "}]";
+            Dictionary<string, object> resp = Invoke("set_properties", paramsJson);
+            object[] result = GetResultArray(resp);
+            if (result == null)
+            {
+                Close();
+                throw new IOException("MIoT set_properties 响应缺少 result");
+            }
+            if (result.Length == 0) throw new IOException("设备返回错误：MIoT 写响应为空");
+            for (int i = 0; i < result.Length; i++)
+            {
+                Dictionary<string, object> entry = result[i] as Dictionary<string, object>;
+                if (entry == null) throw new IOException("设备返回错误：MIoT 写响应格式无效");
+                object rawCode;
+                int code;
+                if (!entry.TryGetValue("code", out rawCode) || rawCode == null ||
+                    !int.TryParse(Convert.ToString(rawCode, CultureInfo.InvariantCulture), NumberStyles.Integer,
+                        CultureInfo.InvariantCulture, out code))
+                    throw new IOException("设备返回错误：MIoT 写响应格式无效");
+                if (code != 0) throw new IOException("设备返回错误：MIoT 代码 " + code.ToString(CultureInfo.InvariantCulture));
+            }
+        }
+
+        private static string MiotJsonValue(object value)
+        {
+            if (value is bool) return (bool)value ? "true" : "false";
+            if (value is int) return ((int)value).ToString(CultureInfo.InvariantCulture);
+            if (value is long) return ((long)value).ToString(CultureInfo.InvariantCulture);
+            string text = Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
+            return "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+        }
+
+        public bool ProbeMiotDeviceInformation()
+        {
+            try
+            {
+                Dictionary<string, object> resp = Invoke("get_properties", "[{\"did\":\"model\",\"siid\":1,\"piid\":2}]");
+                object[] result = GetResultArray(resp);
+                if (result == null) return false;
+                for (int i = 0; i < result.Length; i++)
+                    if (result[i] as Dictionary<string, object> != null) return true;
+                return false;
+            }
+            catch { return false; }
+        }
+
 
         public Dictionary<string, object> Invoke(string method, string paramsJson)
         {
@@ -358,12 +561,12 @@ namespace MiPurifierNext
         }
 
         /// <summary>关机专用：先握手刷新 ts，再发关机包，不等待长回话。</summary>
-        public static void SendPowerOffFast(string ip, string tokenHex, bool enabled, string logPath, long expectedDeviceId = 0)
+        public static void SendPowerOffFast(string ip, string tokenHex, bool enabled, string logPath, long expectedDeviceId = 0, string model = null)
         {
-            SendPowerOffFast(ip, tokenHex, enabled, logPath, Port, expectedDeviceId);
+            SendPowerOffFast(ip, tokenHex, enabled, logPath, Port, expectedDeviceId, model);
         }
 
-        internal static void SendPowerOffFast(string ip, string tokenHex, bool enabled, string logPath, int port, long expectedDeviceId = 0)
+        internal static void SendPowerOffFast(string ip, string tokenHex, bool enabled, string logPath, int port, long expectedDeviceId = 0, string model = null)
         {
             if (!enabled) return;
             lock (DeviceWriteGate)
@@ -375,6 +578,13 @@ namespace MiPurifierNext
                 Array.Copy(key, 0, combined, 0, 16);
                 Array.Copy(token, 0, combined, 16, 16);
                 byte[] iv = Md5(combined);
+                MiotPurifierProfile profile = MiotPurifierCatalog.Resolve(model);
+                if (profile != null && !profile.Supported)
+                {
+                    AppendLog(logPath, tag + "  power-off skipped: unsupported MIoT model");
+                    return;
+                }
+                MiotProperty powerProperty = profile != null ? profile.GetProperty("power") : null;
                 Exception lastErr = null;
                 // 关机阶段网络可能已开始降功耗，最多尝试 2 轮（每轮握手+下发限时 ~0.6s），收到 ACK 立即结束
                 for (int attempt = 1; attempt <= 2; attempt++)
@@ -397,12 +607,14 @@ namespace MiPurifierNext
                             long ts = Be32(resp, 12);
                             if (did == 0 || did == 0xFFFFFFFF) throw new IOException("设备 ID 无效");
                             if (expectedDeviceId > 0 && did != expectedDeviceId) throw new IOException("设备 ID 不匹配");
-                            byte[] packet = BuildPacket("{\"id\":9001,\"method\":\"set_power\",\"params\":[\"off\"]}",
-                                token, key, iv, did, ts + 1);
+                            string json = powerProperty != null
+                                ? "{\"id\":9001,\"method\":\"set_properties\",\"params\":[{\"did\":\"power\",\"siid\":" + powerProperty.Siid.ToString(CultureInfo.InvariantCulture) + ",\"piid\":" + powerProperty.Piid.ToString(CultureInfo.InvariantCulture) + ",\"value\":false}]}"
+                                : "{\"id\":9001,\"method\":\"set_power\",\"params\":[\"off\"]}";
+                            byte[] packet = BuildPacket(json, token, key, iv, did, ts + 1);
                             udp.Send(packet, packet.Length);
                             byte[] probe = null;
                             try { probe = udp.Receive(ref ep); } catch { }
-                            if (IsPowerOffAck(probe, token, key, iv, 9001, ts + 1, expectedDeviceId))
+                            if (IsPowerOffAck(probe, token, key, iv, 9001, ts + 1, expectedDeviceId, powerProperty != null))
                             {
                                 AppendLog(logPath, tag + "  power-off ok attempt=" + attempt + " probe=" + probe.Length + "B");
                                 return;
@@ -422,7 +634,7 @@ namespace MiPurifierNext
             }
         }
 
-        private static bool IsPowerOffAck(byte[] resp, byte[] token, byte[] key, byte[] iv, int expectedId, long sentStamp, long expectedDid)
+        private static bool IsPowerOffAck(byte[] resp, byte[] token, byte[] key, byte[] iv, int expectedId, long sentStamp, long expectedDid, bool miot)
         {
             if (resp == null || resp.Length <= 32) return false;
             if (resp[0] != 0x21 || resp[1] != 0x31) return false;
@@ -445,7 +657,7 @@ namespace MiPurifierNext
             string text;
             try { text = Encoding.UTF8.GetString(AesCbc(cipher, key, iv, false)).Replace("\0", "").Trim(); }
             catch { return false; }
-            if (string.IsNullOrEmpty(text)) return true; // set_* 的空 ACK
+            if (string.IsNullOrEmpty(text)) return !miot; // 老 set_* 的空 ACK 合法；MIoT 写响应必须是 result 数组
             try
             {
                 Dictionary<string, object> obj = new JavaScriptSerializer().DeserializeObject(text) as Dictionary<string, object>;
@@ -457,7 +669,23 @@ namespace MiPurifierNext
                 int id;
                 if (!int.TryParse(Convert.ToString(rawId, CultureInfo.InvariantCulture), NumberStyles.Integer,
                     CultureInfo.InvariantCulture, out id)) return false;
-                return id == expectedId;
+                if (id != expectedId) return false;
+                if (!miot) return true;
+                object rawResult;
+                if (!obj.TryGetValue("result", out rawResult)) return false;
+                object[] items = rawResult as object[];
+                if (items == null || items.Length == 0) return false;
+                for (int i = 0; i < items.Length; i++)
+                {
+                    Dictionary<string, object> item = items[i] as Dictionary<string, object>;
+                    if (item == null) return false;
+                    object rawCode;
+                    int code;
+                    if (!item.TryGetValue("code", out rawCode) || rawCode == null ||
+                        !int.TryParse(Convert.ToString(rawCode, CultureInfo.InvariantCulture), NumberStyles.Integer,
+                            CultureInfo.InvariantCulture, out code) || code != 0) return false;
+                }
+                return true;
             }
             catch { return false; }
         }

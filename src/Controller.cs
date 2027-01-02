@@ -58,6 +58,8 @@ namespace MiPurifierNext
         private readonly CredentialStore _credentials;
         private bool _persistConnection = true;
         private readonly Func<long, int, string> _findOnLan;
+        internal Func<string, string, int, MiIoClient> DeviceClientFactory =
+            delegate(string ip, string token, int timeoutMs) { return new MiIoClient(ip, token, timeoutMs); };
         private readonly PolicyEngine _policy = new PolicyEngine();
         private readonly GameDetector _games = new GameDetector();
         private MiIoClient _device;
@@ -193,7 +195,8 @@ namespace MiPurifierNext
             SessionWatch.UpdateEndpoint(connection == null ? "" : connection.Address,
                 connection == null ? "" : connection.Token,
                 _cfg.GetBool("lifecycle.powerOffAtShutdown", true),
-                connection == null ? 0 : connection.DeviceId);
+                connection == null ? 0 : connection.DeviceId,
+                connection == null ? "" : connection.Model);
             if (restart && connection != null) Start();
         }
 
@@ -218,7 +221,8 @@ namespace MiPurifierNext
             SessionWatch.UpdateEndpoint(_connection == null ? "" : _connection.Address,
                 _connection == null ? "" : _connection.Token,
                 _cfg.GetBool("lifecycle.powerOffAtShutdown", true),
-                _connection == null ? 0 : _connection.DeviceId);
+                _connection == null ? 0 : _connection.DeviceId,
+                _connection == null ? "" : _connection.Model);
             string configured = NormalizeStrategy(_cfg.GetStr("control.strategy", "temp2"));
             if (!string.Equals(configured, _strategy, StringComparison.Ordinal))
                 return "温控策略已变更，重启程序后生效";
@@ -402,6 +406,7 @@ namespace MiPurifierNext
         {
             if (level < 0) level = 0;
             if (level > 17) level = 17;
+            level = ClampFavoriteLevel(level);
             QueueManualCommand(4, false, "favorite", level, "手动设置最爱档位：" + level);
         }
 
@@ -598,6 +603,20 @@ namespace MiPurifierNext
             return GameRuleCodec.ClampLevel(cfg.GetInt(path, fallback));
         }
 
+        private int MaxFavoriteLevelForDevice()
+        {
+            if (_device != null && _device.IsMiot) return _device.MaxFavoriteLevel;
+            if (_connection != null) return MiotPurifierCatalog.MaxFavoriteLevelForModel(_connection.Model);
+            return MiotPurifierCatalog.LegacyMaxFavoriteLevel;
+        }
+
+        private int ClampFavoriteLevel(int level)
+        {
+            if (level < 0) return 0;
+            int max = MaxFavoriteLevelForDevice();
+            return level > max ? max : level;
+        }
+
         internal static bool SkipWithoutTemperature(double? slowNow, string gameHit,
             bool gameCooldownActive, bool boostActive, PolicyDecision decision)
         {
@@ -732,6 +751,7 @@ namespace MiPurifierNext
             else if (strategy == "custom" && !gameCooldownActive && decision != null && decision.TargetLevel >= 0)
                 hotLevel = GameRuleCodec.ClampLevel(decision.TargetLevel);
             else hotLevel = GameRuleCodec.ResolveHotLevel(activeRule, gameCooldownActive, _lastGameLevel, fallbackHotLevel);
+            hotLevel = ClampFavoriteLevel(hotLevel);
             string deviceState = GetDeviceState(status, hotLevel);
             if (boostActive)
             {
@@ -883,7 +903,7 @@ namespace MiPurifierNext
                             _lastApplyAt = NowSec();
                             _lastAppliedDeviceState = StateName(decision.State);
                             if (decision.State == PurifierState.Hot) _lastAppliedHotLevel = hotLevel;
-                            else if (decision.State == PurifierState.Low) _lastAppliedHotLevel = ConfiguredLevel(_cfg, "control.lowLevel", 2);
+                            else if (decision.State == PurifierState.Low) _lastAppliedHotLevel = ClampFavoriteLevel(ConfiguredLevel(_cfg, "control.lowLevel", 2));
                             ApplyCount++;
                         }
                         AppLog.Info(line);
@@ -1048,7 +1068,8 @@ namespace MiPurifierNext
             string ip = _connection.Address;
             string token = _connection.Token;
             if (_device != null) _device.Close();
-            _device = new MiIoClient(ip, token, 800);
+            _device = DeviceClientFactory(ip, token, 800);
+            _device.EnableMiot(_connection.Model);
             if (!_device.Connect())
             {
                 RegisterFailure("无法连接净化器", "UDP 54321 超时");
@@ -1085,7 +1106,7 @@ namespace MiPurifierNext
             _connection = _connection.WithAddress(found);
             TrySaveConnection();
             SessionWatch.UpdateEndpoint(_connection.Address, _connection.Token,
-                _cfg.GetBool("lifecycle.powerOffAtShutdown", true), _connection.DeviceId);
+                _cfg.GetBool("lifecycle.powerOffAtShutdown", true), _connection.DeviceId, _connection.Model);
         }
 
         // 广播发现未认证：候选新地址必须先用 token 通过 get_prop 认证探测，才能替换已保存连接与关机端点。
@@ -1102,11 +1123,13 @@ namespace MiPurifierNext
             MiIoClient probe = null;
             try
             {
-                probe = new MiIoClient(address, _connection.Token, 800);
+                probe = DeviceClientFactory(address, _connection.Token, 800);
+                probe.EnableMiot(_connection.Model);
                 if (!probe.Connect()) return false;
                 if (probe.DeviceId <= 0 || probe.DeviceId != expectedDeviceId) return false;
                 Dictionary<string, object> status = probe.GetProp(new string[] { "power" });
-                return status != null && status.ContainsKey("power");
+                object power;
+                return status != null && status.TryGetValue("power", out power) && power != null;
             }
             catch { return false; }
             finally { if (probe != null) { try { probe.Close(); } catch { } } }
@@ -1233,14 +1256,14 @@ namespace MiPurifierNext
                     _device.SetMode("favorite");
                     Thread.Sleep(250);
                     if (StopRequested) return false;
-                    _device.SetLevel(hotLevel);
+                    _device.SetLevel(ClampFavoriteLevel(hotLevel));
                 }
                 else if (st == PurifierState.Low)
                 {
                     _device.SetMode("favorite");
                     Thread.Sleep(250);
                     if (StopRequested) return false;
-                    _device.SetLevel(ConfiguredLevel(_cfg, "control.lowLevel", 2));
+                    _device.SetLevel(ClampFavoriteLevel(ConfiguredLevel(_cfg, "control.lowLevel", 2)));
                 }
                 else
                 {
@@ -1259,8 +1282,8 @@ namespace MiPurifierNext
             if (mode == "silent") return "cool";
             if (mode == "favorite")
             {
-                int fav = ConfiguredLevel(_cfg, "control.favoriteLevel", 4);
-                int low = ConfiguredLevel(_cfg, "control.lowLevel", 2);
+                int fav = ClampFavoriteLevel(ConfiguredLevel(_cfg, "control.favoriteLevel", 4));
+                int low = ClampFavoriteLevel(ConfiguredLevel(_cfg, "control.lowLevel", 2));
                 int level = MiIoClient.GetInt(st, "favorite_level", -1);
                 if (level == hotLevel) return "hot";
                 if (hotLevel == fav && low != fav && level == low) return "low";
@@ -1280,12 +1303,12 @@ namespace MiPurifierNext
         {
             if (st == PurifierState.Hot)
             {
-                int fav = (_strategy == "custom" && _customLevel >= 0) ? _customLevel : ConfiguredLevel(_cfg, "control.favoriteLevel", 4);
+                int fav = ClampFavoriteLevel((_strategy == "custom" && _customLevel >= 0) ? _customLevel : ConfiguredLevel(_cfg, "control.favoriteLevel", 4));
                 return "最爱模式 " + AreaText(fav) + " ㎡（" + fav + " 档）";
             }
             if (st == PurifierState.Low)
             {
-                int low = ConfiguredLevel(_cfg, "control.lowLevel", 2);
+                int low = ClampFavoriteLevel(ConfiguredLevel(_cfg, "control.lowLevel", 2));
                 return "最爱模式 " + AreaText(low) + " ㎡（" + low + " 档）";
             }
             return "睡眠模式 ≈ " + _cfg.GetNum("display.silentArea", 5.3).ToString("N1", CultureInfo.InvariantCulture) + " ㎡";

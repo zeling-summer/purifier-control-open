@@ -16,6 +16,12 @@
 - 许可证：MIT License，Copyright (c) 2020 Piotr Machowski
 - 用途：设备令牌/局域网地址字段和扫码取令牌流程的文档交叉参考；净控不调用或打包该工具。
 
+## python-miio
+
+- 项目：https://github.com/rytilahti/python-miio
+- 许可证：GPL-3.0（净控未复制其代码，仅参考公开的协议事实：MIoT 净化器型号到 siid/piid 的映射、模式枚举与属性语义）
+- 用途：本地 MIoT 净化器的属性映射参考；净控以 C# 重新实现读写，不引入其 Python 代码或运行时依赖。
+
 ## MIT License
 
 Copyright (c) 2026 Mijia Desktop contributors

@@ -444,6 +444,7 @@ namespace MiPurifierNext
         private static string ScanVerificationFailureMessage(ConnectionTestResult result)
         {
             if (result == null) return "本地连接测试失败，请重试或切换手动连接。";
+            if (result.FailureKind == ConnectionTestFailureKind.UnsupportedModel) return result.Message;
             if (result.FailureKind == ConnectionTestFailureKind.Token || result.FailureKind == ConnectionTestFailureKind.TokenRejected)
                 return "设备拒绝了该令牌或协议不兼容。请重试，或切换手动连接核对。";
             if (result.FailureKind == ConnectionTestFailureKind.Timeout)
@@ -540,7 +541,7 @@ namespace MiPurifierNext
             try
             {
                 using (ConnectionGuideForm guide = CreateConnectionGuide())
-                    guide.ShowDialog();
+                    UiNative.ShowDialog(guide, Owner);
             }
             finally { Show(); }
         }

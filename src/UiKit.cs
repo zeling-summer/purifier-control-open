@@ -158,7 +158,7 @@ namespace MiPurifierNext.Ui
     public static class UiViewRules
     {
         public const int StatusFreshSeconds = 30;
-        public static readonly string[] TrayMenuItems = new string[] { "游戏名单", "运行详情", "设置", "开机自启", "退出" };
+        public static readonly string[] TrayMenuItems = new string[] { "游戏名单", "运行详情", "设置", "退出" };
 
         private static int RemainMinutes(DateTime now, DateTime until)
         {
@@ -695,6 +695,8 @@ namespace MiPurifierNext.Ui
         private static extern bool ReleaseCapture();
         [DllImport("user32.dll")]
         private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")]
+        private static extern int GetWindowLong(IntPtr hWnd, int index);
 
         public static void DragWindow(IntPtr handle)
         {
@@ -703,6 +705,20 @@ namespace MiPurifierNext.Ui
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+        // 主窗口通过 SetWindowPos(HWND_TOPMOST) 置顶，托管 TopMost 属性仍是 false；对话框需同样置顶才能盖在它上面。
+        public static bool IsWindowTopMost(IntPtr handle)
+        {
+            try { return (GetWindowLong(handle, -20) & 0x00000008) != 0; }
+            catch { return false; }
+        }
+
+        public static DialogResult ShowDialog(Form dialog, Form owner)
+        {
+            if (dialog == null) throw new ArgumentNullException("dialog");
+            if (owner != null && (owner.TopMost || IsWindowTopMost(owner.Handle))) dialog.TopMost = true;
+            return owner != null ? dialog.ShowDialog(owner) : dialog.ShowDialog();
+        }
 
         public static bool EnableRoundedCorners(IntPtr handle)
         {
@@ -1821,13 +1837,42 @@ namespace MiPurifierNext.Ui
 
     public static class UiMessageBox
     {
+        // 异步回调里 Form.ActiveForm 可能为 null；回退到最近显示的顶层窗口，避免对话框被置顶的主窗口遮住。
+        private static Form ResolveOwner()
+        {
+            Form owner = TopLevelOf(Form.ActiveForm);
+            if (owner != null && owner.Visible) return owner;
+            for (int i = Application.OpenForms.Count - 1; i >= 0; i--)
+            {
+                Form form = Application.OpenForms[i];
+                if (form == null || !form.Visible) continue;
+                Form top = TopLevelOf(form);
+                if (top != null && top.Visible) return top;
+            }
+            return owner;
+        }
+
+        private static Form TopLevelOf(Form form)
+        {
+            if (form == null) return null;
+            if (form.TopLevel) return form;
+            Control parent = form.Parent;
+            while (parent != null)
+            {
+                Form parentForm = parent as Form;
+                if (parentForm != null && parentForm.TopLevel) return parentForm;
+                parent = parent.Parent;
+            }
+            return null;
+        }
+
         public static void Info(string text, string caption)
         {
             using (UiConfirmDialog dlg = new UiConfirmDialog(caption, text, true, false))
             {
-                Form owner = Form.ActiveForm;
+                Form owner = ResolveOwner();
                 dlg.PrepareToShow(owner);
-                if (owner != null) dlg.ShowDialog(owner); else dlg.ShowDialog();
+                UiNative.ShowDialog(dlg, owner);
             }
         }
 
@@ -1835,10 +1880,9 @@ namespace MiPurifierNext.Ui
         {
             using (UiConfirmDialog dlg = new UiConfirmDialog(caption, text, false, danger))
             {
-                Form owner = Form.ActiveForm;
+                Form owner = ResolveOwner();
                 dlg.PrepareToShow(owner);
-                DialogResult r = owner != null ? dlg.ShowDialog(owner) : dlg.ShowDialog();
-                return r == DialogResult.OK;
+                return UiNative.ShowDialog(dlg, owner) == DialogResult.OK;
             }
         }
     }

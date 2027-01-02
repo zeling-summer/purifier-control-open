@@ -31,7 +31,21 @@
 - 检查地址是否正确、设备是否开机并在同一网络。
 - 令牌被设备拒绝、设备固件不兼容、脚本策略或网络隔离都会表现为连接失败或超时。
 - 程序只有在实际读取到设备状态后才保存连接；失败不会覆盖原有有效连接。
-- 扫码选择后如果本地验证失败，先确认设备继续支持净控使用的 UDP 54321 miIO 协议；只支持其他云端协议的型号需要另行适配，不能仅凭扫码列表出现就认为兼容。
+- 扫码选择后如果本地验证失败，先确认设备支持净控使用的本地 UDP 54321 协议（老式 miIO 指令，或内置 15 个型号的本地 MIoT 映射）；仅支持云端协议的型号需要另行适配，不能仅凭扫码列表出现就认为兼容。
+- 提示“该型号（…）暂未适配”：设备是 MIoT 协议但不在内置的 15 个型号表内；本版本不猜测属性，请反馈型号。
+- 提示“该型号（…）暂不支持档位控制”：该 MIoT 型号（3C）没有可用的最爱档位属性，本版本不纳入支持，也不会保存连接。
+
+## 本地 MIoT 型号提示（未经实机验证）
+
+除老式 miIO 指令外，程序按 python-miio 公开的型号表内置了本地 MIoT-spec（仍是 UDP 54321 + 设备令牌）的 15 个净化器型号映射，**均未完成真实设备验证**：
+
+- 3 / 3H / Pro H：`zhimi.airpurifier.ma4`、`zhimi.airpurifier.mb3`、`zhimi.airpurifier.mb3a`、`zhimi.airp.mb3a`、`zhimi.airpurifier.va1`、`zhimi.airpurifier.vb2`
+- 4 / 4 Pro：`zhimi.airp.mb5`、`zhimi.airp.mb5a`、`zhimi.airp.va2`、`zhimi.airp.vb4`
+- 4 Lite：`zhimi.airpurifier.rma1`、`zhimi.airp.rmb1`
+- smartmi：`zhimi.airpurifier.za1`
+- 仅识别并提示“暂不支持档位控制”：`zhimi.airpurifier.mb4`、`zhimi.airp.mb4a`（3C）
+
+不在表中的 MIoT 型号会提示“暂未适配”，程序不会猜测属性；老式 miIO 型号仍按原有路径工作。映射数值来源见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 ## 设置没有立即生效
 

@@ -37,6 +37,20 @@ namespace MiPurifierNext
         private void BeginModal() { if (DialogOpened != null) DialogOpened(); }
         private void EndModal() { if (DialogClosed != null) DialogClosed(); }
 
+        // 嵌入主窗口时（TopLevel=false）对话框必须归主窗口所有，否则会被置顶的主窗口遮住。
+        private Form DialogOwner()
+        {
+            if (TopLevel) return this;
+            Control parent = Parent;
+            while (parent != null)
+            {
+                Form form = parent as Form;
+                if (form != null && form.TopLevel) return form;
+                parent = parent.Parent;
+            }
+            return this;
+        }
+
         internal Button ConnectionTabButton { get; private set; }
         internal Button AdvancedTabButton { get; private set; }
         internal Panel ConnectionPanel { get; private set; }
@@ -390,7 +404,7 @@ namespace MiPurifierNext
                 {
                     using (CustomCurveForm dlg = new CustomCurveForm(_curvePoints, _palette))
                     {
-                        if (dlg.ShowDialog() == DialogResult.OK && dlg.Points != null)
+                        if (UiNative.ShowDialog(dlg, DialogOwner()) == DialogResult.OK && dlg.Points != null)
                             ApplyCurvePoints(dlg.Points);
                     }
                 }
@@ -502,7 +516,7 @@ namespace MiPurifierNext
                 {
                     using (ConnectionWizardForm wizard = new ConnectionWizardForm(_tester, null))
                     {
-                        if (wizard.ShowDialog() != DialogResult.OK || wizard.Connection == null) return;
+                        if (UiNative.ShowDialog(wizard, DialogOwner()) != DialogResult.OK || wizard.Connection == null) return;
                         try { BindConnection(wizard.Connection, wizard.RememberConnection); }
                         catch { SetConnectionStatus("无法保存新连接。当前绑定没有被替换。", _palette.Error); }
                     }

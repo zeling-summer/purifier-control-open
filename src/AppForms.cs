@@ -203,8 +203,6 @@ namespace MiPurifierNext
                 if (_form.IsGameListView) _form.UpdateRunningGames(snapshot.RunningGames);
             }
             if (_tray != null) UpdateTrayIcon(snapshot);
-            if (_trayMenu != null && !_trayMenu.IsDisposed && _trayMenu.Visible)
-                _trayMenu.SetAutostart(AutostartInstalled());
         }
 
         // 启动约 15 秒后最多触发一次自动检查更新；由 Program.Main 的 1 秒 UI 定时器调用。
@@ -343,6 +341,14 @@ namespace MiPurifierNext
                 _form.ReconnectClicked += delegate { DoAction(_ctl.Reconnect, "重新连接设备"); };
                 _form.GamesClicked += delegate { CloseTrayMenu(); LoadCompactGameData(); };
                 _form.SettingsClicked += delegate { CloseTrayMenu(); ShowSettings(0); };
+                _form.AutostartClicked += delegate
+                {
+                    // 同名快捷方式冲突会弹出模态提示；期间主窗口失去焦点不能自动收起。
+                    _form.EnterModalState();
+                    try { DoAction(ToggleAutostart, "开机自启"); }
+                    finally { _form.LeaveModalState(); }
+                    if (_form != null && !_form.IsDisposed) _form.SetAutostart(AutostartInstalled());
+                };
                 _form.HideRequested += delegate { _lastDismissMono = PolicyEngine.MonotonicSec(); CloseTrayMenu(); };
                 _form.FormClosing += delegate(object s, FormClosingEventArgs e)
                 {
@@ -356,6 +362,7 @@ namespace MiPurifierNext
             _form.SetConnectionConfigured(snapshot.HasConnection);
             _form.UpdateState(snapshot, DateTime.Now);
             _form.RefreshTheme();
+            _form.SetAutostart(AutostartInstalled());
             _form.ShowPopup(ShouldShowWithoutActivation(snapshot));
         }
 
@@ -410,7 +417,6 @@ namespace MiPurifierNext
             CloseAllPopups();
             UiCompactTrayMenuForm menu = new UiCompactTrayMenuForm();
             _trayMenu = menu;
-            menu.SetAutostart(AutostartInstalled());
             menu.GamesButton.Click += delegate
             {
                 _suppressTrayOpenUntil = PolicyEngine.MonotonicSec() + 0.7;
@@ -422,7 +428,6 @@ namespace MiPurifierNext
             };
             menu.DetailsButton.Click += delegate { PostUi(delegate { CloseTrayMenu(); ShowDetails(); }); };
             menu.SettingsButton.Click += delegate { PostUi(delegate { ShowSettings(0); }); };
-            menu.AutostartButton.Click += delegate { PostUi(delegate { CloseTrayMenu(); DoAction(ToggleAutostart, "开机自启"); }); };
             menu.ExitButton.Click += delegate { PostUi(delegate { CloseTrayMenu(); ConfirmExit(); }); };
             menu.FormClosed += delegate { if (ReferenceEquals(_trayMenu, menu)) _trayMenu = null; };
             menu.ShowNearCursor(ShouldShowWithoutActivation(_ctl.GetSnapshot()));
@@ -602,7 +607,7 @@ namespace MiPurifierNext
                 {
                     _updateReleaseUrl = null;
                     _tray.ShowBalloonTip(3500, "净控仍在后台控温",
-                        "点窗口外、按 Esc 或再点托盘图标都会收起小窗。右键托盘可选择「游戏名单」「运行详情」「开机自启」或「退出」，只有退出才会停止自动控制（不会关净化器）。",
+                        "点窗口外、按 Esc 或再点托盘图标都会收起小窗。右键托盘可选择「游戏名单」「运行详情」「设置」或「退出」，只有退出才会停止自动控制（不会关净化器）。",
                         ToolTipIcon.Info);
                 }
             }

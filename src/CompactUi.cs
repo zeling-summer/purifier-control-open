@@ -1229,6 +1229,7 @@ namespace MiPurifierNext.Ui
         private readonly CompactTextButton _addButton;
         private readonly CompactTextButton _saveButton;
         private readonly CompactTextButton _settingsButton;
+        private readonly CompactTextButton _autostartButton;
         private readonly CompactSwitch _noFocusSwitch;
         private readonly TextBox _processBox;
         private readonly TextBox _displayBox;
@@ -1267,6 +1268,7 @@ namespace MiPurifierNext.Ui
         public event EventHandler ResumeAutomaticClicked;
         public event EventHandler ReconnectClicked;
         public event EventHandler SettingsClicked;
+        public event EventHandler AutostartClicked;
 
         public UiCompactView View { get { return _view; } }
         public bool IsGameListView { get { return _view == UiCompactView.GameList; } }
@@ -1275,6 +1277,7 @@ namespace MiPurifierNext.Ui
         public CompactModeButton FavoriteButton { get { return _favoriteButton; } }
         public CompactModeButton AutoButton { get { return _autoButton; } }
         internal CompactTextButton SettingsButton { get { return _settingsButton; } }
+        internal CompactTextButton AutostartButton { get { return _autostartButton; } }
         internal CompactTextButton StatusButton { get { return _statusButton; } }
         internal CompactIconButton PowerButton { get { return _powerButton; } }
         internal CompactIconButton GamesButton { get { return _gamesButton; } }
@@ -1365,6 +1368,12 @@ namespace MiPurifierNext.Ui
             _settingsButton.TextAlign = ContentAlignment.MiddleRight;
             _settingsButton.AccessibleName = "连接与设置";
             _settingsButton.AccessibleDescription = "打开连接和高级设置";
+            _autostartButton = new CompactTextButton();
+            _autostartButton.Text = "开机自启";
+            _autostartButton.LinkStyle = true;
+            _autostartButton.TextAlign = ContentAlignment.MiddleCenter;
+            _autostartButton.AccessibleName = "开机自启";
+            _autostartButton.AccessibleDescription = "开启或关闭随 Windows 启动";
             _noFocusSwitch = new CompactSwitch();
             _noFocusSwitch.AccessibleName = "游戏时小窗不切回桌面";
             _noFocusSwitch.Visible = false;
@@ -1439,7 +1448,8 @@ namespace MiPurifierNext.Ui
             _autoButton.TabIndex = 5;
             _levelSlider.TabIndex = 6;
             _gamesButton.TabIndex = 7;
-            _settingsButton.TabIndex = 8;
+            _autostartButton.TabIndex = 8;
+            _settingsButton.TabIndex = 9;
             _backButton.TabIndex = 0;
             _addButton.TabIndex = 1;
             _saveButton.TabIndex = 4;
@@ -1460,6 +1470,7 @@ namespace MiPurifierNext.Ui
             Controls.Add(_statusButton);
             Controls.Add(_manualButton);
             Controls.Add(_settingsButton);
+            Controls.Add(_autostartButton);
             Controls.Add(_backButton);
             Controls.Add(_addButton);
             Controls.Add(_saveButton);
@@ -1492,6 +1503,7 @@ namespace MiPurifierNext.Ui
             };
             _manualButton.Click += delegate { if (_state.ManualOverride) { EventHandler handler = ResumeAutomaticClicked; if (handler != null) handler(this, EventArgs.Empty); } };
             _settingsButton.Click += delegate { EventHandler handler = SettingsClicked; if (handler != null) handler(this, EventArgs.Empty); };
+            _autostartButton.Click += delegate { EventHandler handler = AutostartClicked; if (handler != null) handler(this, EventArgs.Empty); };
             _backButton.Click += delegate { HandleBackClick(); };
             _addButton.Click += delegate { ShowAddGameView(); };
             _saveButton.Click += delegate { SaveGameForm(); };
@@ -1521,6 +1533,16 @@ namespace MiPurifierNext.Ui
         public void SetConnectionConfigured(bool configured)
         {
             _connectionConfigured = configured;
+        }
+
+        public void SetAutostart(bool installed)
+        {
+            string text = installed ? "开机自启 开" : "开机自启 关";
+            if (_autostartButton.Text == text) return;
+            _autostartButton.Text = text;
+            _autostartButton.AccessibleName = installed ? "开机自启：已开启" : "开机自启：已关闭";
+            _autostartButton.AccessibleDescription = installed ? "点击关闭开机自启" : "点击开启开机自启";
+            _autostartButton.Invalidate();
         }
 
         public void UpdateState(ControllerSnapshot snapshot, DateTime now)
@@ -2147,6 +2169,7 @@ namespace MiPurifierNext.Ui
             _addButton.PillInk = _palette.Text;
             _saveButton.SetPalette(_palette);
             _settingsButton.SetPalette(_palette);
+            _autostartButton.SetPalette(_palette);
             _noFocusSwitch.SetPalette(_palette);
             _editLevelSlider.SetPalette(_palette);
             _pickProcessButton.SetPalette(_palette);
@@ -2196,6 +2219,7 @@ namespace MiPurifierNext.Ui
             _statusButton.Visible = control;
             _manualButton.Visible = control && _state.ManualOverride && _state.ConnectionConfigured;
             _settingsButton.Visible = control;
+            _autostartButton.Visible = control;
             _backButton.Visible = gameList || addOrEdit || pickProcess;
             _addButton.Visible = gameList;
             _saveButton.Visible = addOrEdit;
@@ -2240,7 +2264,7 @@ namespace MiPurifierNext.Ui
             _statusButton.Font = statusFont;
             Size statusText = TextRenderer.MeasureText(_statusButton.Text ?? "", statusFont, new Size(400, 40), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
             int statusWidth = Math.Max(S(44), statusText.Width + S(29));
-            _statusButton.Bounds = new Rectangle(S(232) - statusWidth, S(10), statusWidth, S(22));
+            _statusButton.Bounds = new Rectangle(S(72), S(10), statusWidth, S(22));
             _statusButton.TextAlign = ContentAlignment.MiddleLeft;
             _manualButton.Bounds = S(118, 125, 64, 18);
             _manualButton.Font = UiTheme.Font(9.0f * s, FontStyle.Bold);
@@ -2254,6 +2278,9 @@ namespace MiPurifierNext.Ui
             _settingsButton.Bounds = S(194, 285, 100, 20);
             _settingsButton.Font = UiTheme.Font(10.5f * s, FontStyle.Regular);
             _settingsButton.TextAlign = ContentAlignment.MiddleRight;
+            _autostartButton.Bounds = S(106, 285, 88, 20);
+            _autostartButton.Font = UiTheme.Font(10.5f * s, FontStyle.Regular);
+            _autostartButton.TextAlign = ContentAlignment.MiddleCenter;
             _levelSlider.Bounds = S(44, 199, 194, 26);
             _backButton.Bounds = S(8, 6, 120, 24);
             _backButton.Font = UiTheme.Font(11.0f * s, FontStyle.Bold);
@@ -3318,7 +3345,6 @@ namespace MiPurifierNext.Ui
         private readonly CompactTextButton _gamesButton;
         private readonly CompactTextButton _detailsButton;
         private readonly CompactTextButton _settingsButton;
-        private readonly CompactTextButton _autostartButton;
         private readonly CompactTextButton _exitButton;
         private bool _showWithoutActivation;
         private IntPtr _mouseHook = IntPtr.Zero;
@@ -3347,7 +3373,6 @@ namespace MiPurifierNext.Ui
         public CompactTextButton GamesButton { get { return _gamesButton; } }
         public CompactTextButton DetailsButton { get { return _detailsButton; } }
         public CompactTextButton SettingsButton { get { return _settingsButton; } }
-        public CompactTextButton AutostartButton { get { return _autostartButton; } }
         public CompactTextButton ExitButton { get { return _exitButton; } }
 
         public UiCompactTrayMenuForm()
@@ -3363,17 +3388,15 @@ namespace MiPurifierNext.Ui
             ForeColor = _palette.Text;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            ClientSize = new Size(176, 177);
+            ClientSize = new Size(176, 144);
             _gamesButton = CreateButton(UiViewRules.TrayMenuItems[0], 0);
             _detailsButton = CreateButton(UiViewRules.TrayMenuItems[1], 1);
             _settingsButton = CreateButton(UiViewRules.TrayMenuItems[2], 2);
-            _autostartButton = CreateButton(UiViewRules.TrayMenuItems[3], 3);
-            _exitButton = CreateButton(UiViewRules.TrayMenuItems[4], 4);
+            _exitButton = CreateButton(UiViewRules.TrayMenuItems[3], 3);
             _exitButton.Danger = true;
             Controls.Add(_gamesButton);
             Controls.Add(_detailsButton);
             Controls.Add(_settingsButton);
-            Controls.Add(_autostartButton);
             Controls.Add(_exitButton);
         }
 
@@ -3388,20 +3411,13 @@ namespace MiPurifierNext.Ui
             return button;
         }
 
-        public void SetAutostart(bool installed)
-        {
-            _autostartButton.Text = "开机自启";
-            _autostartButton.RightText = installed ? "已开启" : "已关闭";
-            _autostartButton.Invalidate();
-        }
-
         public void ShowNearCursor(bool noActivate)
         {
             _showWithoutActivation = noActivate;
             UiCompactPalette current = UiCompactPalette.Current();
             ApplyPalette(current);
             IntPtr handle = Handle;
-            Size desired = new Size(S(176), S(177));
+            Size desired = new Size(S(176), S(144));
             ClientSize = desired;
             ApplyRoundedRegion();
             LayoutControls();
@@ -3423,7 +3439,6 @@ namespace MiPurifierNext.Ui
             _gamesButton.SetPalette(palette);
             _detailsButton.SetPalette(palette);
             _settingsButton.SetPalette(palette);
-            _autostartButton.SetPalette(palette);
             _exitButton.SetPalette(palette);
         }
 
@@ -3432,13 +3447,11 @@ namespace MiPurifierNext.Ui
             _gamesButton.Bounds = S(8, 5, 160, 32);
             _detailsButton.Bounds = S(8, 38, 160, 32);
             _settingsButton.Bounds = S(8, 71, 160, 32);
-            _autostartButton.Bounds = S(8, 104, 160, 32);
-            _exitButton.Bounds = S(8, 137, 160, 32);
+            _exitButton.Bounds = S(8, 104, 160, 32);
             Font font = UiTheme.Font(11.5f * UiScale(), FontStyle.Regular);
             _gamesButton.Font = font;
             _detailsButton.Font = font;
             _settingsButton.Font = font;
-            _autostartButton.Font = font;
             _exitButton.Font = font;
         }
 

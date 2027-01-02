@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -48,6 +49,9 @@ namespace MiPurifierNext.Tests
             Run("unified scan states and retry", TestUnifiedScanStatesAndRetry);
             Run("credential store protects connection", TestCredentialStoreProtectsConnection);
             Run("connection tester validates and connects", TestConnectionTesterValidationAndSuccess);
+            Run("connection tester miot models", TestConnectionTesterMiotModels);
+            Run("controller miot favorite level clamp", TestControllerMiotFavoriteLevelClamp);
+            Run("controller miot model plumbing", TestControllerMiotModelPlumbing);
             Run("connection wizard inline validation", TestConnectionWizardInlineValidation);
             Run("lan discovery reply parsing", TestLanDiscoveryReplyParsing);
             Run("lan discovery loopback candidate", TestLanDiscoveryLoopbackCandidate);
@@ -93,6 +97,13 @@ namespace MiPurifierNext.Tests
             Run("dry run defaults to automatic control", TestDryRunDefaultsToAutoControl);
             Run("miIO error response advances stamp", TestMiIoErrorResponseAdvancesStamp);
             Run("power-off fast validates ack", TestPowerOffFastValidatesAck);
+            Run("miot power-off fast", TestMiotPowerOffFast);
+            Run("miot purifier catalog", TestMiotPurifierCatalog);
+            Run("miot value conversion", TestMiotValueConversion);
+            Run("miot client reads legacy shaped status", TestMiotClientReadsLegacyShapedStatus);
+            Run("miot client writes and clamps", TestMiotClientWritesAndClamps);
+            Run("miot client error semantics", TestMiotClientErrorSemantics);
+            Run("miot probe and legacy regression", TestMiotProbeAndLegacyRegression);
 
             Run("rediscover skipped without known device id", TestRediscoverSkippedWithoutKnownDeviceId);
             Run("session watch only powers off after confirmed ending", TestSessionWatchConfirmedEndingOnly);
@@ -131,6 +142,7 @@ namespace MiPurifierNext.Tests
             Run("controller stop timeout keeps a single control loop", TestControllerStopTimeoutSingleLoop);
             Run("controller commands wake the control loop", TestControllerCommandsWakeLoop);
             Run("ui compact tray menu", TestUiCompactTrayMenu);
+            Run("dialog owner resolution", TestDialogOwnerResolution);
             Run("update check version compare and release parse", TestUpdateCheckParsing);
             Run("auto update check counts down once", TestAutoUpdateCheckSchedule);
             Run("settings form exposes update check button", TestSettingsUpdateCheckButton);
@@ -251,7 +263,7 @@ namespace MiPurifierNext.Tests
             UiMainView changedRun = UiViewRules.Build(s, now, data, true);
             Check(v.OverviewSameAs(changedRun) && !v.RunSameAs(changedRun), "overview ignores hidden run-page changes");
             s.CpuLoad = 32;
-            Check(UiViewRules.TrayMenuItems.Length == 5 && UiViewRules.TrayMenuItems[0] == "游戏名单" && UiViewRules.TrayMenuItems[1] == "运行详情" && UiViewRules.TrayMenuItems[2] == "设置" && UiViewRules.TrayMenuItems[3] == "开机自启" && UiViewRules.TrayMenuItems[4] == "退出", "tray menu has five actions including settings without logs");
+            Check(UiViewRules.TrayMenuItems.Length == 4 && UiViewRules.TrayMenuItems[0] == "游戏名单" && UiViewRules.TrayMenuItems[1] == "运行详情" && UiViewRules.TrayMenuItems[2] == "设置" && UiViewRules.TrayMenuItems[3] == "退出", "tray menu has four actions including settings without logs or autostart");
             Check(v.PurifierPowerKnown && v.PurifierPowerOn && v.PurifierMode == UiPurifierMode.Sleep, "manual power and sleep mode view");
             Check(v.FavoriteLevel == 4 && v.FavoriteAreaText == "约 14.5㎡" && v.PowerActionText == "关闭", "favorite level area and power action");
             s.LastStatus["mode"] = "favorite"; s.LastStatus["favorite_level"] = 7;
@@ -659,12 +671,19 @@ namespace MiPurifierNext.Tests
                 Check(form.PowerButton.Top == 10 && form.PowerButton.Right <= 300, "compact power action fits in the header");
                 Check(form.GamesButton.Text == "游戏规则" && form.GamesButton.AccessibleName == "游戏规则", "compact game entry has visible and accessible text");
                 Check(form.SettingsButton.Text == "连接与设置" && form.SettingsButton.AccessibleName == "连接与设置", "compact settings entry has visible and accessible text");
-                Check(form.GamesButton.Top > form.LevelSlider.Bottom && form.SettingsButton.Top > form.LevelSlider.Bottom, "secondary entries sit below primary controls");
+                Check(form.AutostartButton.Text == "开机自启" && form.AutostartButton.AccessibleName == "开机自启", "compact autostart entry has visible and accessible text");
+                Check(form.GamesButton.Top > form.LevelSlider.Bottom && form.SettingsButton.Top > form.LevelSlider.Bottom && form.AutostartButton.Top > form.LevelSlider.Bottom, "secondary entries sit below primary controls");
+                Check(form.AutostartButton.Left >= form.GamesButton.Right && form.AutostartButton.Right <= form.SettingsButton.Left, "autostart entry sits between games and settings in the footer");
+                Check(form.StatusButton.Left >= 60 && form.StatusButton.Left <= 90 && form.StatusButton.Top == 10 && form.StatusButton.Right < form.PowerButton.Left, "status capsule sits next to the brand title at top-left");
                 Check(form.ManualButton.Top >= 100 && form.ManualButton.Bottom <= 150, "manual restore action stays inside the ring");
                 Check(form.StatusButton.TabIndex == 0 && form.PowerButton.TabIndex == 1 && form.ManualButton.TabIndex == 2 &&
                       form.SleepButton.TabIndex == 3 && form.FavoriteButton.TabIndex == 4 && form.AutoButton.TabIndex == 5 &&
-                      form.LevelSlider.TabIndex == 6 && form.GamesButton.TabIndex == 7 && form.SettingsButton.TabIndex == 8,
+                      form.LevelSlider.TabIndex == 6 && form.GamesButton.TabIndex == 7 && form.AutostartButton.TabIndex == 8 && form.SettingsButton.TabIndex == 9,
                     "compact tab order follows visual hierarchy");
+                form.SetAutostart(true);
+                Check(form.AutostartButton.Text == "开机自启 开" && form.AutostartButton.AccessibleName.Contains("已开启"), "autostart entry shows enabled state");
+                form.SetAutostart(false);
+                Check(form.AutostartButton.Text == "开机自启 关" && form.AutostartButton.AccessibleName.Contains("已关闭"), "autostart entry shows disabled state");
 
                 UiCompactState offState = new UiCompactState();
                 offState.StatusText = "离线 · 重连";
@@ -681,10 +700,18 @@ namespace MiPurifierNext.Tests
 
                 using (Form settingsHost = new Form())
                 {
+                    form.StartPosition = FormStartPosition.Manual;
+                    form.Location = new Point(-32000, -32000);
+                    form.ShowInTaskbar = false;
+                    form.Show();
+                    Application.DoEvents();
                     form.ShowSettingsView(settingsHost);
                     Check(form.View == UiCompactView.Settings && settingsHost.Parent == form && !settingsHost.TopLevel, "settings view opens inside the compact window");
+                    Check(!form.AutostartButton.Visible, "autostart entry is hidden outside the control view");
                     form.ShowControlView();
                     Check(form.View == UiCompactView.Control, "settings view returns to the control view in place");
+                    Check(form.AutostartButton.Visible, "autostart entry returns with the control view");
+                    form.Hide();
                 }
 
                 form.UpdateState(state);
@@ -740,7 +767,7 @@ namespace MiPurifierNext.Tests
                                   form.Height == (int)Math.Round(UiCompactForm.LogicalHeight * scale),
                                 "compact window scales for DPI " + scale);
                             foreach (Control control in new Control[] { form.PowerButton, form.StatusButton, form.SleepButton,
-                                form.FavoriteButton, form.AutoButton, form.LevelSlider, form.ManualButton, form.GamesButton, form.SettingsButton })
+                                form.FavoriteButton, form.AutoButton, form.LevelSlider, form.ManualButton, form.GamesButton, form.AutostartButton, form.SettingsButton })
                             {
                                 Check(control.Left >= 0 && control.Top >= 0 && control.Right <= form.ClientSize.Width && control.Bottom <= form.ClientSize.Height,
                                     "compact control stays inside client area at DPI " + scale + ": " + control.AccessibleName);
@@ -767,19 +794,58 @@ namespace MiPurifierNext.Tests
             return copy;
         }
 
+        private static void TestDialogOwnerResolution()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "PurifierControlOpenTests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string cfgPath = Path.Combine(dir, "config.json");
+                File.WriteAllText(cfgPath, "{}", Encoding.UTF8);
+                AppConfig cfg = new AppConfig(cfgPath);
+                Controller ctl = new Controller(cfg);
+                CredentialStore store = new CredentialStore(Path.Combine(dir, "credentials.dat"));
+                using (UiCompactForm host = new UiCompactForm())
+                using (SettingsForm settings = new SettingsForm(cfg, ctl, store, 0))
+                {
+                    settings.TopLevel = false;
+                    host.Controls.Add(settings);
+                    MethodInfo dialogOwner = typeof(SettingsForm).GetMethod("DialogOwner", BindingFlags.Instance | BindingFlags.NonPublic);
+                    Check(dialogOwner != null && dialogOwner.Invoke(settings, null) == host, "embedded settings dialogs are owned by the top-level main window");
+                    host.Controls.Remove(settings);
+                    Check(dialogOwner.Invoke(settings, null) == settings, "standalone settings dialogs keep themselves as owner");
+                }
+                using (UiCompactForm form = new UiCompactForm())
+                {
+                    form.StartPosition = FormStartPosition.Manual;
+                    form.Location = new Point(-32000, -32000);
+                    form.ShowInTaskbar = false;
+                    form.Show();
+                    Application.DoEvents();
+                    MethodInfo resolve = typeof(UiMessageBox).GetMethod("ResolveOwner", BindingFlags.NonPublic | BindingFlags.Static);
+                    Form owner = resolve == null ? null : resolve.Invoke(null, null) as Form;
+                    Check(owner != null && owner.Visible && owner.TopLevel, "message box owner resolves to a visible top-level window when ActiveForm is unavailable");
+                    Check(!UiNative.IsWindowTopMost(form.Handle), "plain window is not detected as topmost");
+                    form.TopMost = true;
+                    Check(UiNative.IsWindowTopMost(form.Handle), "topmost window style is detected");
+                    form.TopMost = false;
+                    form.Hide();
+                }
+            }
+            finally { try { Directory.Delete(dir, true); } catch { } }
+        }
         private static void TestUiCompactTrayMenu()
         {
             using (UiCompactTrayMenuForm menu = new UiCompactTrayMenuForm())
             {
                 Check(menu.GamesButton.Text == "游戏名单" && menu.DetailsButton.Text == "运行详情" && menu.SettingsButton.Text == "设置" && menu.ExitButton.Text == "退出", "compact tray menu exposes list, details, settings and exit");
-                menu.SetAutostart(true);
-                Check(menu.AutostartButton.Text.Contains("开"), "autostart menu shows enabled state");
-                menu.SetAutostart(false);
-                Check(menu.AutostartButton.Text.Contains("开") && menu.AutostartButton.RightText.Contains("关"), "autostart menu shows disabled state");
-                Check(menu.AutostartButton.Text == "开机自启" && menu.AutostartButton.RightText == "已关闭", "autostart menu splits label and state text");
                 menu.LayoutControls();
-                Check(menu.SettingsButton.Top == 71 && menu.SettingsButton.Height == 32 && menu.ClientSize.Height == 177, "settings menu fits the five-item tray layout");
-                foreach (Control control in menu.Controls) Check((control.Text ?? "").IndexOf("日志", StringComparison.Ordinal) < 0, "compact tray menu has no log entry");
+                Check(menu.SettingsButton.Top == 71 && menu.SettingsButton.Height == 32 && menu.ExitButton.Top == 104 && menu.ClientSize.Height == 144, "settings and exit menu fit the four-item tray layout");
+                foreach (Control control in menu.Controls)
+                {
+                    Check((control.Text ?? "").IndexOf("日志", StringComparison.Ordinal) < 0, "compact tray menu has no log entry");
+                    Check((control.Text ?? "").IndexOf("开机自启", StringComparison.Ordinal) < 0, "compact tray menu no longer exposes autostart");
+                }
             }
             UiTheme.ApplyCompactPalette(UiCompactPalette.Light);
             Check(UiTheme.Surface.ToArgb() == UiCompactPalette.Light.Background.ToArgb() && UiTheme.Text.ToArgb() == UiCompactPalette.Light.Text.ToArgb(), "legacy dialogs share compact light palette");
@@ -2783,6 +2849,143 @@ namespace MiPurifierNext.Tests
             Check(!noResponse.Success && noResponse.FailureKind == ConnectionTestFailureKind.Device, "unreachable handshake is reported as no response");
         }
 
+        private static void TestConnectionTesterMiotModels()
+        {
+            using (FakeMiotDevice device = new FakeMiotDevice("zhimi.airp.mb5"))
+            {
+                ConnectionTester tester = new ConnectionTester(delegate(string ip, string tok, int timeoutMs)
+                {
+                    return new MiIoClient("127.0.0.1", tok, timeoutMs, device.Port);
+                });
+                ConnectionTestResult ok = tester.Test("127.0.0.1", FakeMiotDevice.TokenHex, 300);
+                Check(ok.Success && ok.Connection != null, "supported MIoT model passes connection test");
+                Check(ok.Connection.Model == "zhimi.airp.mb5" && ok.Connection.DeviceId == FakeMiotDevice.DeviceId, "MIoT connection records model and device id");
+                Check(device.FirstMethod == "miIO.info" && device.LastMethod == "get_properties" && !device.SawWriteMethod, "MIoT connection test reads info then get_properties without writes");
+                string[] okMethods = device.MethodLog();
+                Check(okMethods.Length == 2 && okMethods[0] == "miIO.info" && okMethods[1] == "get_properties", "MIoT connection test sends only miIO.info and one get_properties");
+            }
+            using (FakeMiotDevice device = new FakeMiotDevice("zhimi.airp.mb4a"))
+            {
+                ConnectionTester tester = new ConnectionTester(delegate(string ip, string tok, int timeoutMs)
+                {
+                    return new MiIoClient("127.0.0.1", tok, timeoutMs, device.Port);
+                });
+                ConnectionTestResult result = tester.Test("127.0.0.1", FakeMiotDevice.TokenHex, 300);
+                Check(!result.Success && result.Connection == null && result.FailureKind == ConnectionTestFailureKind.UnsupportedModel, "3C model is rejected as unsupported");
+                Check(result.Message.Contains("暂不支持档位控制") && result.Message.Contains("zhimi.airp.mb4a"), "3C rejection message names the model and reason");
+                Check(device.LastMethod == "miIO.info" && !device.SawWriteMethod, "3C rejection happens before any property request or write");
+                Check(device.MethodLog().Length == 1, "3C rejection sends only miIO.info");
+            }
+            using (FakeMiotDevice device = new FakeMiotDevice("future.airp.x9"))
+            {
+                ConnectionTester tester = new ConnectionTester(delegate(string ip, string tok, int timeoutMs)
+                {
+                    return new MiIoClient("127.0.0.1", tok, timeoutMs, device.Port);
+                });
+                ConnectionTestResult result = tester.Test("127.0.0.1", FakeMiotDevice.TokenHex, 300);
+                Check(!result.Success && result.Connection == null && result.FailureKind == ConnectionTestFailureKind.UnsupportedModel, "unknown MIoT model is reported as unsupported after probe");
+                Check(result.Message.Contains("暂未适配") && result.Message.Contains("future.airp.x9"), "unknown MIoT message names the model");
+                Check(!device.SawWriteMethod, "unknown MIoT model never receives writes");
+                string[] unknownMethods = device.MethodLog();
+                Check(unknownMethods.Length == 3 && unknownMethods[0] == "miIO.info" && unknownMethods[1] == "get_prop" && unknownMethods[2] == "get_properties", "unknown model falls back to legacy read then MIoT probe");
+            }
+            MethodInfo scanMessage = typeof(ConnectionWizardForm).GetMethod("ScanVerificationFailureMessage", BindingFlags.NonPublic | BindingFlags.Static);
+            ConnectionTestResult unsupported = ConnectionTestResult.Fail(ConnectionTestFailureKind.UnsupportedModel, "该型号（x）暂未适配。");
+            Check(scanMessage != null && (string)scanMessage.Invoke(null, new object[] { unsupported }) == "该型号（x）暂未适配。", "scan verification surfaces unsupported model message");
+        }
+        private static void TestControllerMiotFavoriteLevelClamp()
+        {
+            string path = TempFile("config.json");
+            string dir = Path.GetDirectoryName(path);
+            try
+            {
+                File.WriteAllText(path, "{\"control\":{\"strategy\":\"temp2\",\"dryRun\":false,\"favoriteLevel\":16,\"lowLevel\":16},\"games\":{\"processes\":[]}}", Encoding.UTF8);
+                using (FakeMiotDevice device = new FakeMiotDevice("zhimi.airp.mb5"))
+                {
+                    MiIoClient client = new MiIoClient("127.0.0.1", FakeMiotDevice.TokenHex, 200, device.Port);
+                    Check(client.Connect() && client.EnableMiot("zhimi.airp.mb5"), "miot controller handshake");
+                    Controller ctl = new Controller(new AppConfig(path));
+                    FieldInfo devField = typeof(Controller).GetField("_device", BindingFlags.Instance | BindingFlags.NonPublic);
+                    MethodInfo write = typeof(Controller).GetMethod("WriteDeviceState", BindingFlags.Instance | BindingFlags.NonPublic, null, new Type[] { typeof(PurifierState), typeof(int) }, null);
+                    MethodInfo get = typeof(Controller).GetMethod("GetDeviceState", BindingFlags.Instance | BindingFlags.NonPublic, null, new Type[] { typeof(Dictionary<string, object>), typeof(int) }, null);
+                    MethodInfo clamp = typeof(Controller).GetMethod("ClampFavoriteLevel", BindingFlags.Instance | BindingFlags.NonPublic);
+                    MethodInfo step = typeof(Controller).GetMethod("StepManualControl", BindingFlags.Instance | BindingFlags.NonPublic);
+                    Check(devField != null && write != null && get != null && clamp != null && step != null, "miot controller seams exist");
+                    devField.SetValue(ctl, client);
+                    ctl.Online = true;
+
+                    Check((int)clamp.Invoke(ctl, new object[] { 16 }) == 14, "MIoT device clamps favorite target to 14");
+                    write.Invoke(ctl, new object[] { PurifierState.Hot, 16 });
+                    Check(Convert.ToInt32(device.GetValue(9, 5)) == 14, "hot write with level 16 sends clamped 14 over MIoT");
+                    MethodInfo stateText = typeof(Controller).GetMethod("StateText", BindingFlags.Instance | BindingFlags.Public, null, new Type[] { typeof(PurifierState) }, null);
+                    Check(stateText != null && ((string)stateText.Invoke(ctl, new object[] { PurifierState.Hot })).Contains("（14 档）"), "state text shows the clamped favorite level");
+                    Dictionary<string, object> status = new Dictionary<string, object>();
+                    status["power"] = "on"; status["mode"] = "favorite"; status["favorite_level"] = 14;
+                    Check((string)get.Invoke(ctl, new object[] { status, 14 }) == "hot", "device level 14 is recognized as hot against clamped target");
+                    status["favorite_level"] = 16;
+                    Check((string)get.Invoke(ctl, new object[] { status, 14 }) == "drift", "unclamped device value would still drift");
+
+                    write.Invoke(ctl, new object[] { PurifierState.Low, 16 });
+                    Check(Convert.ToInt32(device.GetValue(9, 5)) == 14, "low write clamps configured lowLevel to 14");
+
+                    status["favorite_level"] = 14;
+                    ctl.ManualSetFavoriteLevel(16);
+                    Check(ctl.GetSnapshot().ManualTargetFavoriteLevel == 14, "manual favorite target clamps to 14");
+                    step.Invoke(ctl, new object[] { PolicyEngine.MonotonicSec(), status });
+                    Check(Convert.ToInt32(device.GetValue(9, 5)) == 14, "manual favorite write uses clamped 14");
+                    Check(ctl.GetSnapshot().ManualPending, "manual command waits for clamped confirmation");
+                    step.Invoke(ctl, new object[] { PolicyEngine.MonotonicSec(), status });
+                    Check(!ctl.GetSnapshot().ManualPending, "clamped device status confirms manual command");
+                    ctl.StopSilent();
+
+                    string lowPath = Path.Combine(dir, "config-low.json");
+                    File.WriteAllText(lowPath, "{\"control\":{\"strategy\":\"temp2\",\"favoriteLevel\":4,\"lowLevel\":16}}", Encoding.UTF8);
+                    DeviceConnection miotConnection = new DeviceConnection("127.0.0.1", FakeMiotDevice.TokenHex, FakeMiotDevice.DeviceId, "zhimi.airp.mb5");
+                    Controller lowCtl = new Controller(new AppConfig(lowPath), miotConnection, null);
+                    MethodInfo lowGet = typeof(Controller).GetMethod("GetDeviceState", BindingFlags.Instance | BindingFlags.NonPublic, null, new Type[] { typeof(Dictionary<string, object>), typeof(int) }, null);
+                    Dictionary<string, object> lowStatus = new Dictionary<string, object>();
+                    lowStatus["power"] = "on"; lowStatus["mode"] = "favorite"; lowStatus["favorite_level"] = 14;
+                    Check((string)lowGet.Invoke(lowCtl, new object[] { lowStatus, 4 }) == "low", "clamped low level from saved MIoT model is recognized as low");
+                    lowCtl.StopSilent();
+                }
+            }
+            finally { try { Directory.Delete(dir, true); } catch { } }
+        }
+
+        private static void TestControllerMiotModelPlumbing()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "PurifierControlOpenTests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string cfgPath = Path.Combine(dir, "config.json");
+                File.WriteAllText(cfgPath, "{\"control\":{\"strategy\":\"temp2\"}}", Encoding.UTF8);
+                using (FakeMiotDevice device = new FakeMiotDevice("zhimi.airp.mb5"))
+                {
+                    DeviceConnection connection = new DeviceConnection("127.0.0.1", FakeMiotDevice.TokenHex, FakeMiotDevice.DeviceId, "zhimi.airp.mb5");
+                    Controller ctl = new Controller(new AppConfig(cfgPath), connection, null);
+                    ctl.DeviceClientFactory = delegate(string ip, string token, int timeoutMs)
+                    {
+                        return new MiIoClient("127.0.0.1", token, timeoutMs, device.Port);
+                    };
+                    MethodInfo ensure = typeof(Controller).GetMethod("EnsureConnected", BindingFlags.Instance | BindingFlags.NonPublic);
+                    Check(ensure != null, "ensure connected seam exists");
+                    bool connected = (bool)ensure.Invoke(ctl, new object[] { PolicyEngine.MonotonicSec() });
+                    Check(connected && ctl.Online, "controller reconnects to MIoT device using saved model");
+                    FieldInfo devField = typeof(Controller).GetField("_device", BindingFlags.Instance | BindingFlags.NonPublic);
+                    MiIoClient client = (MiIoClient)devField.GetValue(ctl);
+                    Check(client != null && client.IsMiot && client.MaxFavoriteLevel == 14, "controller creates a MIoT client for saved MIoT model");
+                    Dictionary<string, object> st = client.GetProp(new string[] { "power", "mode", "favorite_level" });
+                    Check(Convert.ToString(st["power"]) == "on" && Convert.ToString(st["mode"]) == "favorite" && Convert.ToInt32(st["favorite_level"]) == 5, "controller status read uses MIoT translation");
+                    MethodInfo verify = typeof(Controller).GetMethod("VerifyRediscoveredCandidate", BindingFlags.Instance | BindingFlags.NonPublic);
+                    Check(verify != null, "rediscovery verify seam exists");
+                    Check((bool)verify.Invoke(ctl, new object[] { "127.0.0.1", FakeMiotDevice.DeviceId }), "rediscovery probe reads power over MIoT for saved model");
+                    Check(!(bool)verify.Invoke(ctl, new object[] { "127.0.0.1", FakeMiotDevice.DeviceId + 1 }), "rediscovery probe rejects a different device id");
+                    ctl.StopSilent();
+                }
+            }
+            finally { try { Directory.Delete(dir, true); } catch { } }
+        }
         private static void TestConnectionWizardInlineValidation()
         {
             using (ConnectionWizardForm form = new ConnectionWizardForm(new ConnectionTester(), "已保存的连接信息无法读取，请重新录入设备令牌。"))
@@ -3190,8 +3393,10 @@ namespace MiPurifierNext.Tests
 
                 int settingsClicks = 0;
                 int reconnectClicks = 0;
+                int autostartClicks = 0;
                 form.SettingsClicked += delegate { settingsClicks++; };
                 form.ReconnectClicked += delegate { reconnectClicks++; };
+                form.AutostartClicked += delegate { autostartClicks++; };
                 bool oldAllow = Program.AllowClose;
                 Program.AllowClose = true;
                 try
@@ -3203,6 +3408,7 @@ namespace MiPurifierNext.Tests
                     Application.DoEvents();
                     form.StatusButton.PerformClick();
                     form.SettingsButton.PerformClick();
+                    form.AutostartButton.PerformClick();
                     Application.DoEvents();
                 }
                 finally
@@ -3211,6 +3417,7 @@ namespace MiPurifierNext.Tests
                     Program.AllowClose = oldAllow;
                 }
                 Check(settingsClicks == 2 && reconnectClicks == 0, "unconfigured status and settings link open settings, not reconnect");
+                Check(autostartClicks == 1, "autostart link in the main window raises its click event");
             }
         }
 
@@ -3460,6 +3667,9 @@ namespace MiPurifierNext.Tests
             Check((string)ip.GetValue(null) == "10.0.0.9", "session watch endpoint ip updated");
             Check((string)token.GetValue(null) == "token-test-xyz", "session watch endpoint token updated");
             Check((bool)enabled.GetValue(null) == false, "session watch power-off flag updated");
+            SessionWatch.UpdateEndpoint("10.0.0.9", "token-test-xyz", false, 0, "zhimi.airp.mb5");
+            FieldInfo model = t.GetField("_model", BindingFlags.Static | BindingFlags.NonPublic);
+            Check(model != null && (string)model.GetValue(null) == "zhimi.airp.mb5", "session watch connection model updated");
             SessionWatch.UpdateEndpoint("", "", true);
         }
 
@@ -3478,6 +3688,12 @@ namespace MiPurifierNext.Tests
                 Check(tokenField != null && (string)tokenField.GetValue(null) == "0123456789abcdef0123456789abcdef", "runtime token is synced to session watch, not config device.token");
                 Check(!File.ReadAllText(path, Encoding.UTF8).Contains("10.1.2.3"), "controller reload does not copy connection into config");
                 ctl.StopSilent();
+                DeviceConnection miotConnection = new DeviceConnection("10.1.2.3", "0123456789abcdef0123456789abcdef", 0, "zhimi.airp.mb5");
+                Controller miotCtl = new Controller(new AppConfig(path), miotConnection, null);
+                miotCtl.ReloadConfig();
+                FieldInfo modelField = typeof(SessionWatch).GetField("_model", BindingFlags.Static | BindingFlags.NonPublic);
+                Check(modelField != null && (string)modelField.GetValue(null) == "zhimi.airp.mb5", "controller reload syncs MIoT model to session watch");
+                miotCtl.StopSilent();
                 SessionWatch.UpdateEndpoint("", "", true);
             }
             finally { try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { } }
@@ -3567,6 +3783,55 @@ namespace MiPurifierNext.Tests
             finally { try { Directory.Delete(dir, true); } catch { } }
         }
 
+        private static void TestMiotPowerOffFast()
+        {
+            string logPath = TempFile("session-hook.log");
+            string dir = Path.GetDirectoryName(logPath);
+            try
+            {
+                using (FakeMiotDevice device = new FakeMiotDevice("zhimi.airp.mb5"))
+                {
+                    MiIoClient.SendPowerOffFast("127.0.0.1", FakeMiotDevice.TokenHex, true, logPath, device.Port, FakeMiotDevice.DeviceId, "zhimi.airp.mb5");
+                    string log = File.ReadAllText(logPath);
+                    Check(log.Contains("power-off ok"), "MIoT power-off ack logs ok");
+                    Check(device.LastMethod == "set_properties", "MIoT power-off uses set_properties");
+                    Check(Convert.ToBoolean(device.GetValue(2, 1)) == false, "MIoT power-off writes power false");
+                    Check(!log.Contains(FakeMiotDevice.TokenHex) && !log.Contains("127.0.0.1"), "MIoT power-off log omits token and address");
+                }
+                string log2 = Path.Combine(dir, "session-hook2.log");
+                using (FakeMiotDevice device = new FakeMiotDevice("zhimi.airp.mb5"))
+                {
+                    MiIoClient.SendPowerOffFast("127.0.0.1", FakeMiotDevice.TokenHex, true, log2, device.Port, 0x11111111L, "zhimi.airp.mb5");
+                    string logWrong = File.Exists(log2) ? File.ReadAllText(log2) : "";
+                    Check(!logWrong.Contains("power-off ok") && logWrong.Contains("power-off failed"), "MIoT power-off rejects a different device id");
+                    Check(Convert.ToBoolean(device.GetValue(2, 1)) == true, "rejected MIoT power-off sends no write");
+                }
+                string log3 = Path.Combine(dir, "session-hook3.log");
+                using (FakeDevice device = new FakeDevice("normal", 180))
+                {
+                    MiIoClient.SendPowerOffFast("127.0.0.1", FakeDevice.TokenHex, true, log3, device.Port, FakeDevice.DeviceId, "");
+                    Check(File.ReadAllText(log3).Contains("power-off ok"), "legacy power-off still works with empty model");
+                }
+                string log4 = Path.Combine(dir, "session-hook4.log");
+                using (FakeMiotDevice device = new FakeMiotDevice("zhimi.airp.mb5"))
+                {
+                    device.OmitResult = true;
+                    MiIoClient.SendPowerOffFast("127.0.0.1", FakeMiotDevice.TokenHex, true, log4, device.Port, FakeMiotDevice.DeviceId, "zhimi.airp.mb5");
+                    string logNoAck = File.Exists(log4) ? File.ReadAllText(log4) : "";
+                    Check(logNoAck.Contains("power-off failed") && !logNoAck.Contains("power-off ok"), "MIoT power-off without result ack is rejected");
+                    Check(Convert.ToBoolean(device.GetValue(2, 1)) == true, "rejected MIoT power-off leaves device value unchanged");
+                }
+                string log5 = Path.Combine(dir, "session-hook5.log");
+                using (FakeMiotDevice device = new FakeMiotDevice("zhimi.airp.mb4a"))
+                {
+                    MiIoClient.SendPowerOffFast("127.0.0.1", FakeMiotDevice.TokenHex, true, log5, device.Port, FakeMiotDevice.DeviceId, "zhimi.airp.mb4a");
+                    string logMb4 = File.Exists(log5) ? File.ReadAllText(log5) : "";
+                    Check(logMb4.Contains("skipped") && !logMb4.Contains("power-off ok"), "unsupported 3C model skips power-off");
+                    Check(device.FirstMethod == null && Convert.ToBoolean(device.GetValue(2, 1)) == true, "unsupported 3C model receives no packet");
+                }
+            }
+            finally { try { Directory.Delete(dir, true); } catch { } }
+        }
         private static void TestRediscoverSkippedWithoutKnownDeviceId()
         {
             string path = TempFile("config.json");
@@ -4675,6 +4940,484 @@ namespace MiPurifierNext.Tests
             public void Dispose() { }
         }
 
+        private static void TestMiotPurifierCatalog()
+        {
+            string[] supported = new string[]
+            {
+                "zhimi.airpurifier.ma4", "zhimi.airpurifier.mb3", "zhimi.airpurifier.mb3a", "zhimi.airp.mb3a",
+                "zhimi.airpurifier.va1", "zhimi.airpurifier.vb2",
+                "zhimi.airp.mb5", "zhimi.airp.mb5a", "zhimi.airp.va2", "zhimi.airp.vb4",
+                "zhimi.airpurifier.rma1", "zhimi.airp.rmb1", "zhimi.airpurifier.za1"
+            };
+            for (int i = 0; i < supported.Length; i++)
+            {
+                MiotPurifierProfile p = MiotPurifierCatalog.Resolve(supported[i]);
+                Check(p != null && p.Supported && p.MaxFavoriteLevel == 14 && p.GetProperty("power") != null &&
+                      p.GetProperty("mode") != null && p.GetProperty("favorite_level") != null &&
+                      p.GetProperty("temperature") != null && p.GetProperty("humidity") != null && p.GetProperty("aqi") != null &&
+                      p.GetProperty("motor_speed") != null && p.GetProperty("filter_life_remaining") != null &&
+                      p.GetProperty("filter_hours_used") != null, "supported MIoT model exposes full mapping: " + supported[i]);
+                Check(MiotPurifierCatalog.MaxFavoriteLevelForModel(supported[i]) == 14, "supported MIoT max favorite level: " + supported[i]);
+            }
+            MiotPurifierProfile mb4 = MiotPurifierCatalog.Resolve("zhimi.airp.mb4a");
+            Check(mb4 != null && !mb4.Supported && mb4.GetProperty("favorite_level") == null, "3C MB4 model is recognised but unsupported");
+            MiotPurifierProfile mb4b = MiotPurifierCatalog.Resolve("zhimi.airpurifier.mb4");
+            Check(mb4b != null && !mb4b.Supported, "3C mb4 variant is unsupported");
+            MiotPurifierProfile spaced = MiotPurifierCatalog.Resolve("  ZHIMI.AIRP.MB5 ");
+            Check(spaced != null && spaced.Family == "VA2", "catalog trims and lowercases model");
+            Check(MiotPurifierCatalog.Resolve("zhimi.airpurifier.m2") == null && MiotPurifierCatalog.Resolve("") == null && MiotPurifierCatalog.Resolve(null) == null, "legacy and empty models are not MIoT");
+            Check(MiotPurifierCatalog.MaxFavoriteLevelForModel("zhimi.airpurifier.m2") == 17 && MiotPurifierCatalog.MaxFavoriteLevelForModel("unknown.model") == 17, "legacy and unknown models keep level max 17");
+
+            MiotProperty pwr = MiotPurifierCatalog.Resolve("zhimi.airpurifier.ma4").GetProperty("power");
+            MiotProperty fav = MiotPurifierCatalog.Resolve("zhimi.airpurifier.ma4").GetProperty("favorite_level");
+            Check(pwr.Siid == 2 && pwr.Piid == 2 && fav.Siid == 10 && fav.Piid == 10, "A family power 2/2 and favorite_level 10/10");
+            MiotProperty va2Fav = MiotPurifierCatalog.Resolve("zhimi.airp.mb5").GetProperty("favorite_level");
+            MiotProperty va2Left = MiotPurifierCatalog.Resolve("zhimi.airp.va2").GetProperty("filter_left_time");
+            Check(va2Fav.Siid == 9 && va2Fav.Piid == 5 && va2Left.Siid == 4 && va2Left.Piid == 4, "VA2 favorite_level 9/5 and filter_left_time 4/4");
+            MiotProperty vb4Motor = MiotPurifierCatalog.Resolve("zhimi.airp.vb4").GetProperty("motor_speed");
+            Check(vb4Motor.Siid == 9 && vb4Motor.Piid == 1, "VB4 motor_speed 9/1");
+            MiotProperty rma1Fav = MiotPurifierCatalog.Resolve("zhimi.airpurifier.rma1").GetProperty("favorite_level");
+            MiotProperty rmb1Fav = MiotPurifierCatalog.Resolve("zhimi.airp.rmb1").GetProperty("favorite_level");
+            Check(rma1Fav.Siid == 9 && rma1Fav.Piid == 2 && rmb1Fav.Siid == 9 && rmb1Fav.Piid == 11, "RMA1 favorite_level 9/2 and RMB1 9/11");
+            MiotProperty za1Motor = MiotPurifierCatalog.Resolve("zhimi.airpurifier.za1").GetProperty("motor_speed");
+            MiotProperty za1Mode = MiotPurifierCatalog.Resolve("zhimi.airpurifier.za1").GetProperty("mode");
+            Check(za1Motor.Siid == 10 && za1Motor.Piid == 11 && za1Mode.Siid == 2 && za1Mode.Piid == 5, "ZA1 motor_speed 10/11 and mode 2/5");
+            Check(MiotPurifierCatalog.Resolve("zhimi.airpurifier.ma4").GetProperty("filter_left_time") == null, "A family has no filter_left_time");
+
+            string[] allModels = new string[]
+            {
+                "zhimi.airpurifier.ma4", "zhimi.airpurifier.mb3", "zhimi.airpurifier.mb3a", "zhimi.airp.mb3a",
+                "zhimi.airpurifier.va1", "zhimi.airpurifier.vb2", "zhimi.airpurifier.mb4", "zhimi.airp.mb4a",
+                "zhimi.airp.mb5", "zhimi.airp.mb5a", "zhimi.airp.va2", "zhimi.airp.vb4",
+                "zhimi.airpurifier.rma1", "zhimi.airp.rmb1", "zhimi.airpurifier.za1"
+            };
+            string[] allFamilies = new string[]
+            {
+                "A", "A", "A", "A", "A", "A", "MB4", "MB4", "VA2", "VA2", "VA2", "VB4", "RMA1", "RMB1", "ZA1"
+            };
+            for (int i = 0; i < allModels.Length; i++)
+            {
+                MiotPurifierProfile profile = MiotPurifierCatalog.Resolve(allModels[i]);
+                Check(profile != null && profile.Family == allFamilies[i] && profile.Supported == (allFamilies[i] != "MB4"), "catalog family for " + allModels[i]);
+            }
+
+            string[] core = new string[] { "power", "mode", "favorite_level", "temperature", "humidity", "aqi", "motor_speed", "filter_life_remaining", "filter_hours_used" };
+            CheckMiotMap("zhimi.airpurifier.ma4", core, new int[] { 2, 2, 10, 3, 3, 3, 10, 4, 4 }, new int[] { 2, 5, 10, 8, 7, 6, 8, 3, 5 });
+            CheckMiotMap("zhimi.airp.mb5", core, new int[] { 2, 2, 9, 3, 3, 3, 9, 4, 4 }, new int[] { 1, 4, 5, 7, 1, 4, 1, 1, 3 });
+            CheckMiotMap("zhimi.airp.vb4", core, new int[] { 2, 2, 9, 3, 3, 3, 9, 4, 4 }, new int[] { 1, 4, 5, 7, 1, 4, 1, 1, 3 });
+            CheckMiotMap("zhimi.airpurifier.rma1", core, new int[] { 2, 2, 9, 3, 3, 3, 9, 4, 4 }, new int[] { 1, 4, 2, 7, 1, 4, 1, 1, 3 });
+            CheckMiotMap("zhimi.airp.rmb1", core, new int[] { 2, 2, 9, 3, 3, 3, 9, 4, 4 }, new int[] { 1, 4, 11, 7, 1, 4, 1, 1, 3 });
+            CheckMiotMap("zhimi.airpurifier.za1", core, new int[] { 2, 2, 10, 3, 3, 3, 10, 4, 4 }, new int[] { 1, 5, 10, 8, 7, 6, 11, 3, 5 });
+            string[] leftFamilies = new string[] { "zhimi.airp.mb5", "zhimi.airp.vb4", "zhimi.airpurifier.rma1", "zhimi.airp.rmb1" };
+            for (int i = 0; i < leftFamilies.Length; i++)
+            {
+                MiotProperty left = MiotPurifierCatalog.Resolve(leftFamilies[i]).GetProperty("filter_left_time");
+                Check(left != null && left.Siid == 4 && left.Piid == 4, "4-series family exposes filter_left_time 4/4: " + leftFamilies[i]);
+            }
+            Check(MiotPurifierCatalog.Resolve("zhimi.airpurifier.za1").GetProperty("filter_left_time") == null, "ZA1 family has no filter_left_time");
+            Check(MiotPurifierCatalog.Resolve("zhimi.airp.mb4a").GetProperty("power") == null && MiotPurifierCatalog.Resolve("zhimi.airp.mb4a").GetProperty("mode") == null, "3C profile exposes no readable property mapping");
+        }
+
+        private static void CheckMiotMap(string model, string[] names, int[] siids, int[] piids)
+        {
+            MiotPurifierProfile profile = MiotPurifierCatalog.Resolve(model);
+            Check(profile != null, "mapping model resolves: " + model);
+            for (int i = 0; i < names.Length; i++)
+            {
+                MiotProperty property = profile.GetProperty(names[i]);
+                Check(property != null && property.Siid == siids[i] && property.Piid == piids[i], "mapping " + model + " " + names[i]);
+            }
+        }
+
+        private static void TestMiotValueConversion()
+        {
+            Check(MiotPurifierCatalog.ToLegacyPower(true) == "on" && MiotPurifierCatalog.ToLegacyPower(false) == "off", "bool power converts to on/off");
+            Check(MiotPurifierCatalog.ToLegacyPower("on") == "on" && MiotPurifierCatalog.ToLegacyPower("off") == "off" && MiotPurifierCatalog.ToLegacyPower("bad") == null && MiotPurifierCatalog.ToLegacyPower(null) == null, "power strings tolerated, invalid null");
+            Check(MiotPurifierCatalog.ToLegacyMode(0) == "auto" && MiotPurifierCatalog.ToLegacyMode(1) == "silent" && MiotPurifierCatalog.ToLegacyMode(2) == "favorite" && MiotPurifierCatalog.ToLegacyMode(3) == "fan" && MiotPurifierCatalog.ToLegacyMode(9) == null && MiotPurifierCatalog.ToLegacyMode(null) == null, "mode enum converts to legacy strings");
+            Check(MiotPurifierCatalog.ToLegacyMode(2.6) == null && MiotPurifierCatalog.ToLegacyMode("2.4") == null, "non-integer mode values are not rounded into an enum value");
+            Check(MiotPurifierCatalog.ToModeCode("auto") == 0 && MiotPurifierCatalog.ToModeCode("silent") == 1 && MiotPurifierCatalog.ToModeCode("favorite") == 2, "three app modes convert to MIoT codes");
+            bool threw = false;
+            try { MiotPurifierCatalog.ToModeCode("fan"); } catch (ArgumentException) { threw = true; }
+            Check(threw, "raw fan mode is read-only and rejected as a write target");
+            threw = false;
+            try { MiotPurifierCatalog.ToModeCode("turbo"); } catch (ArgumentException) { threw = true; }
+            Check(threw, "unknown mode string is rejected");
+            Check((int)MiotPurifierCatalog.ToLegacyTempDec(22.3) == 223 && (int)MiotPurifierCatalog.ToLegacyTempDec(22) == 220 && (int)MiotPurifierCatalog.ToLegacyTempDec(22.25) == 222 && MiotPurifierCatalog.ToLegacyTempDec("bad") == null, "temperature converts to legacy temp_dec with default rounding");
+            Check((int)MiotPurifierCatalog.ToLegacyInt(45.4) == 45 && (int)MiotPurifierCatalog.ToLegacyInt(45.5) == 46 && (int)MiotPurifierCatalog.ToLegacyInt("12") == 12 && MiotPurifierCatalog.ToLegacyInt("x") == null && MiotPurifierCatalog.ToLegacyInt(true) == null, "legacy int conversion rounds and rejects invalid");
+            Check((int)MiotPurifierCatalog.ToLegacyFilterHours(45, 1915, null) == 3482, "filter total hours estimated from used hours and remaining percent");
+            Check((int)MiotPurifierCatalog.ToLegacyFilterHours(45, 1915, 65) == 3467, "filter total hours prefers device left-time days");
+            Check(MiotPurifierCatalog.ToLegacyFilterHours(100, 100, null) == null && MiotPurifierCatalog.ToLegacyFilterHours(0, 100, null) == null && MiotPurifierCatalog.ToLegacyFilterHours(null, null, null) == null, "filter hours stay null when inputs are unusable");
+        }
+        private static void TestMiotClientReadsLegacyShapedStatus()
+        {
+            using (FakeMiotDevice device = new FakeMiotDevice("zhimi.airp.mb5"))
+            {
+                MiIoClient client = new MiIoClient("127.0.0.1", FakeMiotDevice.TokenHex, 200, device.Port);
+                try
+                {
+                    Check(client.Connect(), "miot handshake");
+                    Check(!client.IsMiot && client.MaxFavoriteLevel == 17, "client is legacy until a supported model is enabled");
+                    Check(!client.EnableMiot("zhimi.airp.mb4a") && !client.EnableMiot("unknown.model"), "unsupported and unknown models do not enable MIoT");
+                    Check(!client.IsMiot && client.MaxFavoriteLevel == 17, "failed enable keeps legacy mode");
+                    Check(client.EnableMiot("  ZHIMI.AIRP.MB5 "), "supported model enables MIoT");
+                    Check(client.IsMiot && client.MaxFavoriteLevel == 14, "MIoT max favorite level is 14");
+                    Dictionary<string, object> st = client.GetProp(new[] { "power", "mode", "favorite_level", "temp_dec", "humidity", "aqi", "motor1_speed", "filter1_life", "f1_hour" });
+                    Check(Convert.ToString(st["power"]) == "on", "MIoT power becomes on");
+                    Check(Convert.ToString(st["mode"]) == "favorite", "MIoT mode enum becomes favorite");
+                    Check(Convert.ToInt32(st["favorite_level"]) == 5, "MIoT favorite_level stays int");
+                    Check(Convert.ToInt32(st["temp_dec"]) == 223, "MIoT temperature becomes temp_dec x10");
+                    Check(Convert.ToInt32(st["humidity"]) == 45, "MIoT humidity reads");
+                    Check(Convert.ToInt32(st["aqi"]) == 18, "MIoT aqi reads");
+                    Check(Convert.ToInt32(st["motor1_speed"]) == 1200, "MIoT motor_speed becomes motor1_speed");
+                    Check(Convert.ToInt32(st["filter1_life"]) == 80, "MIoT filter_life_remaining becomes filter1_life");
+                    Check(Convert.ToInt32(st["f1_hour"]) == 900, "MIoT filter days convert to legacy f1_hour");
+                    Check(device.LastMethod == "get_properties" && !device.SawWriteMethod, "status read uses get_properties without writes");
+                    string[] readMethods = device.MethodLog();
+                    Check(readMethods.Length == 1 && readMethods[0] == "get_properties", "status read sends exactly one batched get_properties request");
+                }
+                finally { client.Close(); }
+            }
+        }
+
+        private static void TestMiotClientWritesAndClamps()
+        {
+            using (FakeMiotDevice device = new FakeMiotDevice("zhimi.airp.mb5"))
+            {
+                MiIoClient client = new MiIoClient("127.0.0.1", FakeMiotDevice.TokenHex, 200, device.Port);
+                try
+                {
+                    Check(client.Connect() && client.EnableMiot("zhimi.airp.mb5"), "miot client connected");
+                    client.SetPower(false);
+                    Check(Convert.ToBoolean(device.GetValue(2, 1)) == false, "SetPower writes power false");
+                    client.SetPower(true);
+                    Check(Convert.ToBoolean(device.GetValue(2, 1)) == true, "SetPower writes power true");
+                    client.SetMode("silent");
+                    Check(Convert.ToInt32(device.GetValue(2, 4)) == 1, "SetMode silent writes mode 1");
+                    client.SetMode("favorite");
+                    Check(Convert.ToInt32(device.GetValue(2, 4)) == 2, "SetMode favorite writes mode 2");
+                    client.SetLevel(16);
+                    Check(Convert.ToInt32(device.GetValue(9, 5)) == 14, "SetLevel clamps to MIoT max 14");
+                    client.SetLevel(3);
+                    Check(Convert.ToInt32(device.GetValue(9, 5)) == 3, "SetLevel writes in-range level");
+                    Check(device.LastMethod == "set_properties" && device.SawWriteMethod, "writes use set_properties");
+                    int before = device.WriteLog().Length;
+                    bool threw = false;
+                    try { client.SetMode("turbo"); } catch (ArgumentException) { threw = true; }
+                    Check(threw && device.WriteLog().Length == before, "unknown mode is rejected before sending");
+                }
+                finally { client.Close(); }
+            }
+        }
+
+        private static void TestMiotClientErrorSemantics()
+        {
+            using (FakeMiotDevice device = new FakeMiotDevice("zhimi.airp.mb5"))
+            {
+                MiIoClient client = new MiIoClient("127.0.0.1", FakeMiotDevice.TokenHex, 200, device.Port);
+                try
+                {
+                    Check(client.Connect() && client.EnableMiot("zhimi.airp.mb5"), "miot client connected for errors");
+                    device.ReadResultCode = -4001;
+                    Dictionary<string, object> st = client.GetProp(new[] { "power", "aqi" });
+                    Check(st.ContainsKey("power") && st["power"] == null && st["aqi"] == null, "property error code yields null values without throwing");
+                    Check(client.ProbeMiotDeviceInformation(), "property result object proves MIoT protocol even when code is nonzero");
+                    device.ReadResultCode = 0;
+                    device.ReadResultOverride = "[]";
+                    Check(!client.ProbeMiotDeviceInformation(), "empty result array does not prove MIoT protocol");
+                    device.ReadResultOverride = null;
+
+                    device.WriteResultCode = -4001;
+                    bool writeThrew = false;
+                    try { client.SetPower(false); } catch (IOException ex) { writeThrew = ex.Message.Contains("设备返回错误"); }
+                    Check(writeThrew, "write property error surfaces as device error");
+                    Check(Convert.ToBoolean(device.GetValue(2, 1)) == true, "failed write does not change device value");
+                    device.WriteResultCode = 0;
+
+                    string[] malformedWrites = new string[] { "[]", "[null]", "[{}]", "[{\"code\":\"bad\"}]" };
+                    for (int i = 0; i < malformedWrites.Length; i++)
+                    {
+                        device.WriteResultOverride = malformedWrites[i];
+                        bool malformedThrew = false;
+                        try { client.SetPower(false); } catch (IOException ex) { malformedThrew = ex.Message.Contains("设备返回错误"); }
+                        Check(malformedThrew, "malformed MIoT write result is rejected: " + malformedWrites[i]);
+                    }
+                    device.WriteResultOverride = null;
+
+                    device.OmitResult = true;
+                    bool readThrew = false;
+                    try { client.GetProp(new[] { "power" }); } catch (IOException) { readThrew = true; }
+                    Check(readThrew, "missing result array fails the read");
+                    device.OmitResult = false;
+                }
+                finally { client.Close(); }
+            }
+        }
+
+        private static void TestMiotProbeAndLegacyRegression()
+        {
+            using (FakeMiotDevice device = new FakeMiotDevice("zhimi.airp.mb5"))
+            {
+                MiIoClient client = new MiIoClient("127.0.0.1", FakeMiotDevice.TokenHex, 200, device.Port);
+                try
+                {
+                    Check(client.Connect(), "miot probe handshake");
+                    Check(client.ProbeMiotDeviceInformation(), "device answering get_properties 1/2 is detected as MIoT");
+                }
+                finally { client.Close(); }
+            }
+            using (FakeDevice device = new FakeDevice("normal", 180))
+            {
+                MiIoClient client = new MiIoClient("127.0.0.1", FakeDevice.TokenHex, 180, device.Port);
+                try
+                {
+                    Check(client.Connect(), "legacy probe handshake");
+                    Check(!client.ProbeMiotDeviceInformation(), "legacy device is not misdetected as MIoT");
+                    Dictionary<string, object> st = client.GetProp(new[] { "power" });
+                    Check(Convert.ToString(st["power"]) == "on" && device.LastMethod == "get_prop", "legacy get_prop path is unchanged");
+                }
+                finally { client.Close(); }
+            }
+        }
+
+        private sealed class FakeMiotDevice : IDisposable
+        {
+            public const string TokenHex = "00112233445566778899aabbccddeeff";
+            public const long DeviceId = 0x12345678L;
+            private readonly UdpClient _udp;
+            private readonly Thread _thread;
+            private readonly byte[] _token;
+            private readonly byte[] _key;
+            private readonly byte[] _iv;
+            private readonly object _gate = new object();
+            private readonly Dictionary<string, object> _values = new Dictionary<string, object>(StringComparer.Ordinal);
+            private readonly List<string> _writes = new List<string>();
+            private volatile bool _running;
+            private readonly List<string> _methods = new List<string>();
+
+            public readonly string Model;
+            public volatile int ReadResultCode;
+            public volatile int WriteResultCode;
+            public volatile string ReadResultOverride;
+            public volatile string WriteResultOverride;
+            public volatile bool OmitResult;
+            public volatile string LastMethod;
+            public volatile string FirstMethod;
+            public volatile bool SawWriteMethod;
+
+            public int Port { get; private set; }
+
+            public FakeMiotDevice(string model)
+            {
+                Model = model;
+                _token = FakeDevice.ConvertHex(TokenHex);
+                _key = FakeDevice.Md5(_token);
+                _iv = FakeDevice.Md5(FakeDevice.Concat(_key, _token));
+                // VA2 (zhimi.airp.mb5) 默认状态
+                _values["1:2"] = model;
+                _values["2:1"] = true;
+                _values["2:4"] = 2;
+                _values["2:5"] = 1;
+                _values["3:1"] = 45;
+                _values["3:4"] = 18;
+                _values["3:7"] = 22.3;
+                _values["4:1"] = 80;
+                _values["4:3"] = 500;
+                _values["4:4"] = 30;
+                _values["9:1"] = 1200;
+                _values["9:5"] = 5;
+                _udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+                Port = ((IPEndPoint)_udp.Client.LocalEndPoint).Port;
+                _running = true;
+                _thread = new Thread(Loop);
+                _thread.IsBackground = true;
+                _thread.Start();
+            }
+
+            public object GetValue(int siid, int piid)
+            {
+                lock (_gate)
+                {
+                    object value;
+                    return _values.TryGetValue(siid + ":" + piid, out value) ? value : null;
+                }
+            }
+
+            public string[] WriteLog()
+            {
+                lock (_gate) return _writes.ToArray();
+            }
+
+            public string[] MethodLog()
+            {
+                lock (_gate) return _methods.ToArray();
+            }
+
+            private void Loop()
+            {
+                while (_running)
+                {
+                    try
+                    {
+                        IPEndPoint remote = new IPEndPoint(IPAddress.Any, 0);
+                        byte[] data = _udp.Receive(ref remote);
+                        if (data.Length == 32 && data[0] == 0x21 && data[1] == 0x31)
+                        {
+                            Send(FakeDevice.Hello(1000), remote);
+                            continue;
+                        }
+                        long ts = FakeDevice.Be32(data, 12);
+                        string text = Decode(data);
+                        Handle(text, ts, remote);
+                    }
+                    catch (SocketException) { if (!_running) return; }
+                    catch (ObjectDisposedException) { return; }
+                    catch { }
+                }
+            }
+
+            private string Decode(byte[] packet)
+            {
+                using (Aes aes = Aes.Create())
+                {
+                    aes.Mode = CipherMode.CBC; aes.Padding = PaddingMode.PKCS7;
+                    aes.Key = _key; aes.IV = _iv;
+                    byte[] cipher = new byte[packet.Length - 32];
+                    Array.Copy(packet, 32, cipher, 0, cipher.Length);
+                    byte[] plain;
+                    using (ICryptoTransform t = aes.CreateDecryptor()) plain = t.TransformFinalBlock(cipher, 0, cipher.Length);
+                    return Encoding.UTF8.GetString(plain).Replace("\0", "").Trim();
+                }
+            }
+
+            private void Handle(string text, long ts, IPEndPoint remote)
+            {
+                Dictionary<string, object> req = new JavaScriptSerializer().DeserializeObject(text) as Dictionary<string, object>;
+                if (req == null) return;
+                int id = Convert.ToInt32(req["id"]);
+                string method = Convert.ToString(req["method"]);
+                object[] ps = req.ContainsKey("params") ? req["params"] as object[] : null;
+                LastMethod = method;
+                if (FirstMethod == null) FirstMethod = method;
+                lock (_gate) _methods.Add(method);
+                if (method.StartsWith("set_", StringComparison.Ordinal)) SawWriteMethod = true;
+                if (method == "miIO.info")
+                {
+                    Send(Response(id, ts, "{\"model\":\"" + Model + "\"}"), remote);
+                    return;
+                }
+                if (method == "get_properties")
+                {
+                    SendGet(id, ts, ps, remote);
+                    return;
+                }
+                if (method == "set_properties")
+                {
+                    SendSet(id, ts, ps, remote);
+                    return;
+                }
+                Send(ErrorResponse(id, ts, -32601), remote);
+            }
+
+            private void SendGet(int id, long ts, object[] ps, IPEndPoint remote)
+            {
+                if (OmitResult) { Send(Response(id, ts, null), remote); return; }
+                string overrideJson = ReadResultOverride;
+                if (overrideJson != null) { Send(Response(id, ts, overrideJson), remote); return; }
+                StringBuilder sb = new StringBuilder("[");
+                int n = 0;
+                if (ps != null)
+                {
+                    for (int i = 0; i < ps.Length; i++)
+                    {
+                        Dictionary<string, object> p = ps[i] as Dictionary<string, object>;
+                        if (p == null) continue;
+                        int siid = Convert.ToInt32(p["siid"]);
+                        int piid = Convert.ToInt32(p["piid"]);
+                        string did = Convert.ToString(p["did"]);
+                        object value = null;
+                        int code = ReadResultCode;
+                        if (code == 0)
+                        {
+                            lock (_gate)
+                            {
+                                if (!_values.TryGetValue(siid + ":" + piid, out value)) code = -4001;
+                            }
+                        }
+                        if (n++ > 0) sb.Append(',');
+                        sb.Append("{\"did\":\"").Append(did).Append("\",\"siid\":").Append(siid).Append(",\"piid\":").Append(piid)
+                            .Append(",\"code\":").Append(code).Append(",\"value\":").Append(SerializeValue(value)).Append('}');
+                    }
+                }
+                sb.Append(']');
+                Send(Response(id, ts, sb.ToString()), remote);
+            }
+
+            private void SendSet(int id, long ts, object[] ps, IPEndPoint remote)
+            {
+                if (OmitResult) { Send(Response(id, ts, null), remote); return; }
+                string overrideJson = WriteResultOverride;
+                if (overrideJson != null) { Send(Response(id, ts, overrideJson), remote); return; }
+                StringBuilder sb = new StringBuilder("[");
+                int n = 0;
+                if (ps != null)
+                {
+                    for (int i = 0; i < ps.Length; i++)
+                    {
+                        Dictionary<string, object> p = ps[i] as Dictionary<string, object>;
+                        if (p == null) continue;
+                        int siid = Convert.ToInt32(p["siid"]);
+                        int piid = Convert.ToInt32(p["piid"]);
+                        string did = Convert.ToString(p["did"]);
+                        object value = p.ContainsKey("value") ? p["value"] : null;
+                        int code = WriteResultCode;
+                        lock (_gate)
+                        {
+                            if (code == 0) _values[siid + ":" + piid] = value;
+                            _writes.Add(siid + ":" + piid + "=" + Convert.ToString(value));
+                        }
+                        if (n++ > 0) sb.Append(',');
+                        sb.Append("{\"did\":\"").Append(did).Append("\",\"siid\":").Append(siid).Append(",\"piid\":").Append(piid)
+                            .Append(",\"code\":").Append(code).Append('}');
+                    }
+                }
+                sb.Append(']');
+                Send(Response(id, ts, sb.ToString()), remote);
+            }
+
+            private static string SerializeValue(object value)
+            {
+                if (value == null) return "null";
+                if (value is bool) return (bool)value ? "true" : "false";
+                if (value is int) return ((int)value).ToString(CultureInfo.InvariantCulture);
+                if (value is long) return ((long)value).ToString(CultureInfo.InvariantCulture);
+                if (value is double) return ((double)value).ToString("R", CultureInfo.InvariantCulture);
+                if (value is decimal) return ((decimal)value).ToString(CultureInfo.InvariantCulture);
+                return "\"" + Convert.ToString(value, CultureInfo.InvariantCulture).Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+            }
+
+            private byte[] Response(int id, long ts, string resultJson)
+            {
+                string json = resultJson == null
+                    ? "{\"id\":" + id.ToString(CultureInfo.InvariantCulture) + "}"
+                    : "{\"id\":" + id.ToString(CultureInfo.InvariantCulture) + ",\"result\":" + resultJson + "}";
+                return MiIoClient.BuildPacket(json, _token, _key, _iv, DeviceId, ts);
+            }
+
+            private byte[] ErrorResponse(int id, long ts, int code)
+            {
+                string json = "{\"id\":" + id.ToString(CultureInfo.InvariantCulture) + ",\"error\":{\"code\":" + code.ToString(CultureInfo.InvariantCulture) + ",\"message\":\"error\"}}";
+                return MiIoClient.BuildPacket(json, _token, _key, _iv, DeviceId, ts);
+            }
+
+            private void Send(byte[] packet, IPEndPoint remote) { _udp.Send(packet, packet.Length, remote); }
+
+            public void Dispose()
+            {
+                _running = false;
+                try { _udp.Close(); } catch { }
+                try { _thread.Join(1000); } catch { }
+            }
+        }
         private sealed class FakeDevice : IDisposable
         {
             public const string TokenHex = "00112233445566778899aabbccddeeff";
@@ -4768,7 +5511,7 @@ namespace MiPurifierNext.Tests
                 return MiIoClient.BuildPacket("{\"id\":" + id.ToString() + ",\"error\":{\"code\":-1,\"message\":\"boom\"}}", _token, _key, _iv, DeviceId, ts);
             }
 
-            private static byte[] Hello(long ts)
+            internal static byte[] Hello(long ts)
             {
                 byte[] b = new byte[32];
                 b[0] = 0x21; b[1] = 0x31; b[2] = 0x00; b[3] = 0x20;
@@ -4803,11 +5546,11 @@ namespace MiPurifierNext.Tests
             }
 
             private void Send(byte[] packet, IPEndPoint remote) { _udp.Send(packet, packet.Length, remote); }
-            private static long Be32(byte[] b, int o) { return ((long)b[o] << 24) | ((long)b[o + 1] << 16) | ((long)b[o + 2] << 8) | b[o + 3]; }
-            private static void WriteBe32(byte[] b, int o, long v) { b[o] = (byte)(v >> 24); b[o + 1] = (byte)(v >> 16); b[o + 2] = (byte)(v >> 8); b[o + 3] = (byte)v; }
-            private static byte[] ConvertHex(string s) { byte[] b = new byte[s.Length / 2]; for (int i = 0; i < b.Length; i++) b[i] = Convert.ToByte(s.Substring(i * 2, 2), 16); return b; }
-            private static byte[] Md5(byte[] b) { using (MD5 m = MD5.Create()) return m.ComputeHash(b); }
-            private static byte[] Concat(byte[] a, byte[] b) { byte[] c = new byte[a.Length + b.Length]; Array.Copy(a, 0, c, 0, a.Length); Array.Copy(b, 0, c, a.Length, b.Length); return c; }
+            internal static long Be32(byte[] b, int o) { return ((long)b[o] << 24) | ((long)b[o + 1] << 16) | ((long)b[o + 2] << 8) | b[o + 3]; }
+            internal static void WriteBe32(byte[] b, int o, long v) { b[o] = (byte)(v >> 24); b[o + 1] = (byte)(v >> 16); b[o + 2] = (byte)(v >> 8); b[o + 3] = (byte)v; }
+            internal static byte[] ConvertHex(string s) { byte[] b = new byte[s.Length / 2]; for (int i = 0; i < b.Length; i++) b[i] = Convert.ToByte(s.Substring(i * 2, 2), 16); return b; }
+            internal static byte[] Md5(byte[] b) { using (MD5 m = MD5.Create()) return m.ComputeHash(b); }
+            internal static byte[] Concat(byte[] a, byte[] b) { byte[] c = new byte[a.Length + b.Length]; Array.Copy(a, 0, c, 0, a.Length); Array.Copy(b, 0, c, a.Length, b.Length); return c; }
 
             public void Dispose()
             {
