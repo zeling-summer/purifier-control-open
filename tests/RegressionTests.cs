@@ -73,6 +73,7 @@ namespace MiPurifierNext.Tests
             Run("custom temperature curve", TestCustomTempCurve);
             Run("controller queued commands", TestControllerCommands);
             Run("manual command executes on control path", TestManualCommandExecution);
+            Run("manual control keeps sampling temperature", TestManualControlSamplesTemperature);
             Run("sensor helper terminates a hung child", TestHungChildTimeout);
             Run("miIO normal response", delegate { TestMiIo("normal", delegate(MiIoClient c) { Check(c.GetProp(new[] { "power" })["power"].ToString() == "on", "power result"); }); });
             Run("miIO ignores wrong transaction id", delegate { TestMiIo("wrong", delegate(MiIoClient c) { Check(c.GetProp(new[] { "power" })["power"].ToString() == "on", "matched response"); }); });
@@ -1737,6 +1738,58 @@ namespace MiPurifierNext.Tests
                     status["favorite_level"] = 7; step.Invoke(ctl, new object[] { PolicyEngine.MonotonicSec(), status });
                     Check(!ctl.GetSnapshot().ManualPending, "favorite level confirmation clears pending");
                     ctl.ResumeAutomaticControl();
+                    ctl.StopSilent();
+                }
+            }
+            finally { try { Directory.Delete(Path.GetDirectoryName(path), true); } catch { } }
+        }
+
+        private static void TestManualControlSamplesTemperature()
+        {
+            string path = TempFile("config.json");
+            try
+            {
+                File.WriteAllText(path, "{\"control\":{\"strategy\":\"temp2\",\"dryRun\":true,\"sampleIntervalSec\":1,\"manualOverride\":true},\"games\":{\"processes\":[]}}", Encoding.UTF8);
+                using (FakeDevice device = new FakeDevice("normal", 180))
+                {
+                    MiIoClient client = new MiIoClient("127.0.0.1", FakeDevice.TokenHex, 180, device.Port);
+                    Check(client.Connect(), "manual sampling fake handshake");
+                    Controller ctl = new Controller(new AppConfig(path));
+                    FieldInfo devField = typeof(Controller).GetField("_device", BindingFlags.Instance | BindingFlags.NonPublic);
+                    MethodInfo cycle = typeof(Controller).GetMethod("Cycle", BindingFlags.Instance | BindingFlags.NonPublic);
+                    Type st = typeof(Sensors);
+                    FieldInfo lastCpu = st.GetField("_lastCpu", BindingFlags.Static | BindingFlags.NonPublic);
+                    FieldInfo lastCpuMono = st.GetField("_lastCpuMono", BindingFlags.Static | BindingFlags.NonPublic);
+                    FieldInfo cpuBackoff = st.GetField("_cpuBackoffAt", BindingFlags.Static | BindingFlags.NonPublic);
+                    FieldInfo smiBackoff = st.GetField("_smiBackoffAt", BindingFlags.Static | BindingFlags.NonPublic);
+                    MethodInfo mono = st.GetMethod("NowMono", BindingFlags.Static | BindingFlags.NonPublic);
+                    Check(devField != null && cycle != null && lastCpu != null && lastCpuMono != null && cpuBackoff != null && smiBackoff != null && mono != null,
+                        "manual sampling seams exist");
+                    object oldCpu = lastCpu.GetValue(null);
+                    object oldCpuMono = lastCpuMono.GetValue(null);
+                    object oldCpuBackoff = cpuBackoff.GetValue(null);
+                    object oldSmiBackoff = smiBackoff.GetValue(null);
+                    try
+                    {
+                        double now = (double)mono.Invoke(null, null);
+                        lastCpu.SetValue(null, (double?)55.0);
+                        lastCpuMono.SetValue(null, now);
+                        cpuBackoff.SetValue(null, now + 300);
+                        smiBackoff.SetValue(null, now + 300);
+                        devField.SetValue(ctl, client);
+                        ctl.Online = true;
+                        cycle.Invoke(ctl, null);
+                        ControllerSnapshot snap = ctl.GetSnapshot();
+                        Check(snap.ManualOverride, "controller stays in manual override during the sampled cycle");
+                        Check(snap.CpuTemp.HasValue && snap.SlowTemp.HasValue, "manual control keeps sampling temperature for the main window ring");
+                    }
+                    finally
+                    {
+                        lastCpu.SetValue(null, oldCpu);
+                        lastCpuMono.SetValue(null, oldCpuMono);
+                        cpuBackoff.SetValue(null, oldCpuBackoff);
+                        smiBackoff.SetValue(null, oldSmiBackoff);
+                    }
                     ctl.StopSilent();
                 }
             }

@@ -676,17 +676,7 @@ namespace MiPurifierNext
             bool gpuSkip = !string.IsNullOrEmpty(gameHit) ||
                            (now < _policy.GameCooldownUntil);
 
-            if (StepManualControl(now, status)) return;
-
-            if (gameHit != _gameLogged)
-            {
-                if (!string.IsNullOrEmpty(gameHit))
-                    AppLog.Info("检测到游戏进程 " + gameHit + "：游戏期间按规则档位强制强档，暂停 GPU 轮询");
-                else
-                    AppLog.Info("游戏进程已退出：再保 " + _cfg.GetInt("control.gameCooldownSec", 10) + " 秒后交还判定");
-                _gameLogged = gameHit;
-            }
-
+            // 手动控制只停自动决策；温度/负载采样照常，主窗口温度和圆环才跟得上实时温度。
             int loadWin = _cfg.GetInt("control.loadWindowSec", 4);
             AvgSample load = Sensors.UpdateCpuLoad(loadWin);
             AvgSample gpuUtil = gpuSkip ? new AvgSample() : Sensors.UpdateGpuUtil(loadWin);
@@ -709,6 +699,17 @@ namespace MiPurifierNext
                     if (_tempRingCount < _tempRing.Length) _tempRingCount++;
                     TempHistorySeq++;
                 }
+            }
+
+            if (StepManualControl(now, status)) return;
+
+            if (gameHit != _gameLogged)
+            {
+                if (!string.IsNullOrEmpty(gameHit))
+                    AppLog.Info("检测到游戏进程 " + gameHit + "：游戏期间按规则档位强制强档，暂停 GPU 轮询");
+                else
+                    AppLog.Info("游戏进程已退出：再保 " + _cfg.GetInt("control.gameCooldownSec", 10) + " 秒后交还判定");
+                _gameLogged = gameHit;
             }
 
             if (CommandChanged(commandVersion)) return;
