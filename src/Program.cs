@@ -10,16 +10,16 @@ using MiPurifierNext.Ui;
 [assembly: AssemblyProduct("净控")]
 [assembly: AssemblyCompany("zeling-summer")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 zeling-summer")]
-[assembly: AssemblyVersion("1.2.2.0")]
-[assembly: AssemblyFileVersion("1.2.2.0")]
-[assembly: AssemblyInformationalVersion("1.2.2")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyInformationalVersion("1.3.0")]
 
 namespace MiPurifierNext
 {
     internal static class Program
     {
         public const string ProductName = "净控";
-        public const string Version = "1.2.2";
+        public const string Version = "1.3.0";
         public const string AppUserModelId = "PurifierControlOpen.Desktop.1";
         public static volatile bool AllowClose;
         private static volatile bool _exitRequested;
